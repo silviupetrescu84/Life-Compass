@@ -1,7 +1,17 @@
 import { expect, test, vi } from 'vitest';
+import { COMPASS_STORAGE_KEYS, isCompassStorageKey } from '../../src/shared/compass-data';
+import {
+  isValidLoginPassword,
+  isValidSignupPassword,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_REQUIREMENTS,
+} from '../../src/shared/credentials';
+import { errorMessage, REQUEST_FAILED_MESSAGE } from '../../src/shared/errors';
 import { browserStorage, createJsonStorage, persistenceNote } from '../../src/shared/storage';
 import { countValues } from '../../src/shared/text';
 import { blockedStorage, memoryStorage } from '../support/storage';
+import { INVALID_SIGNUP_PASSWORDS } from '../support/fixtures';
 
 test('browserStorage uses localStorage and falls back when it is inaccessible', () => {
   const localStorage = memoryStorage();
@@ -57,4 +67,35 @@ test('persistence notes and value counts use consistent wording', () => {
   expect(countValues(0)).toBe('0 values');
   expect(countValues(1)).toBe('1 value');
   expect(countValues(120)).toBe('120 values');
+});
+
+test('compass storage keys are recognised, and nothing else is', () => {
+  for (const key of COMPASS_STORAGE_KEYS) expect(isCompassStorageKey(key), key).toBe(true);
+  for (const key of ['', 'unrelated', 'life-compass.other']) expect(isCompassStorageKey(key), key).toBe(false);
+});
+
+test('signup passwords need the length, an uppercase letter, and a special character', () => {
+  expect(PASSWORD_REQUIREMENTS).toContain(`${PASSWORD_MIN_LENGTH}–${PASSWORD_MAX_LENGTH} characters`);
+  const shortest = 'Abcdef!x';
+  expect(shortest).toHaveLength(PASSWORD_MIN_LENGTH);
+  expect(isValidSignupPassword(shortest)).toBe(true);
+  expect(isValidSignupPassword('Ä!' + 'b'.repeat(PASSWORD_MAX_LENGTH - 2)), 'longest, non-ASCII uppercase').toBe(true);
+  expect(isValidSignupPassword('A!🌱🌱🌱🌱🌱🌱'), 'emoji count as one character each').toBe(true);
+  expect(isValidSignupPassword('A!🌱🌱🌱🌱🌱'), 'seven characters, though 12 UTF-16 units').toBe(false);
+  for (const password of INVALID_SIGNUP_PASSWORDS) expect(isValidSignupPassword(password), password).toBe(false);
+});
+
+test('sign-in passwords only need the length, so older passwords keep working', () => {
+  expect(isValidLoginPassword('x'.repeat(PASSWORD_MIN_LENGTH))).toBe(true);
+  expect(isValidLoginPassword('x'.repeat(PASSWORD_MAX_LENGTH))).toBe(true);
+  expect(isValidLoginPassword('x'.repeat(PASSWORD_MIN_LENGTH - 1))).toBe(false);
+  expect(isValidLoginPassword('x'.repeat(PASSWORD_MAX_LENGTH + 1))).toBe(false);
+});
+
+test('caught errors show their message, and anything else a general one', () => {
+  expect(errorMessage(new Error('Could not log out.'))).toBe('Could not log out.');
+  expect(errorMessage(new TypeError('Failed to fetch'))).toBe('Failed to fetch');
+  for (const thrown of [new Error(''), 'text', undefined, { message: 'not an Error' }]) {
+    expect(errorMessage(thrown)).toBe(REQUEST_FAILED_MESSAGE);
+  }
 });

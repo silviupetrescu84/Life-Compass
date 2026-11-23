@@ -33,6 +33,13 @@ export function createValuesState(storage = browserStorage()) {
   function notify(): void {
     for (const listener of listeners) listener(new Set(selectedIds));
   }
+  /** A changed selection needs confirming again before it becomes the compass. */
+  function selectionChanged(): void {
+    hasCoreValues = false;
+    store.remove(CORE_STORAGE_KEY);
+    persist();
+    notify();
+  }
   // Normalize outdated, duplicate, or malformed saved entries.
   persist();
 
@@ -62,10 +69,13 @@ export function createValuesState(storage = browserStorage()) {
       if (!isValueId(id)) return;
       if (selectedIds.has(id)) selectedIds.delete(id);
       else selectedIds.add(id);
-      hasCoreValues = false;
-      store.remove(CORE_STORAGE_KEY);
-      persist();
-      notify();
+      selectionChanged();
+    },
+    /** Replaces the whole selection, such as with the values a quiz suggests; unknown IDs are ignored. */
+    replace(ids: readonly string[]): void {
+      selectedIds.clear();
+      for (const id of ids) if (isValueId(id)) selectedIds.add(id);
+      selectionChanged();
     },
     subscribe(listener: SelectionListener): void {
       listeners.add(listener);

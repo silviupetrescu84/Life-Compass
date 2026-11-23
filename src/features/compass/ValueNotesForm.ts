@@ -1,5 +1,7 @@
 import { MAX_NOTE_LENGTH, NOTE_FIELDS, type NoteField, type ValueNote, type ValueNotes } from '../values/values.notes';
-import { createActionList } from './ValueActionList';
+import { createTextArea } from '../../shared/components/TextArea';
+import { createPrincipleList } from './PrincipleList';
+import { createReflectionQuestions } from './ReflectionQuestions';
 import type { Value } from '../values/values.types';
 
 const FIELD_COPY: Record<NoteField, { label: (name: string) => string; hint: string }> = {
@@ -13,10 +15,11 @@ const FIELD_COPY: Record<NoteField, { label: (name: string) => string; hint: str
   },
 };
 
-// Edits one value's definition, reflection, and small actions. Every change is kept as an unsaved
-// edit in the notes store, so switching values never loses what was entered; the Save bar saves
-// them. Ratings are set on the compass graph.
-export function createValueNotesForm(notes: ValueNotes, onEdit: () => void) {
+// Edits one value's definition, reflection, principles, and answers to its reflection questions. Every
+// change is kept as an unsaved edit in the notes store, so switching values never loses what was entered;
+// the Save bar saves them. Ratings are set on the compass graph. Element IDs start with idPrefix, so another
+// copy on the page can keep them unique.
+export function createValueNotesForm(notes: ValueNotes, onEdit: () => void, idPrefix = '') {
   const element = document.createElement('div');
   element.className = 'value-notes';
   element.hidden = true;
@@ -27,20 +30,17 @@ export function createValueNotesForm(notes: ValueNotes, onEdit: () => void) {
   element.append(heading);
 
   const fields = NOTE_FIELDS.map((field) => {
-    const id = `value-note-${field}`;
-    const label = document.createElement('label');
-    label.htmlFor = id;
-    const hint = document.createElement('p');
-    hint.id = `${id}-hint`;
-    hint.className = 'value-notes__hint';
-    hint.textContent = FIELD_COPY[field].hint;
-    const input = document.createElement('textarea');
-    input.id = id;
-    input.rows = 4;
-    input.maxLength = MAX_NOTE_LENGTH;
-    input.setAttribute('aria-describedby', hint.id);
-    input.addEventListener('input', () => recordEdit({ [field]: input.value }));
-    element.append(label, hint, input);
+    const {
+      element: wrapper,
+      label,
+      input,
+    } = createTextArea({
+      id: `${idPrefix}value-note-${field}`,
+      hint: FIELD_COPY[field].hint,
+      maxLength: MAX_NOTE_LENGTH,
+      onInput: (text) => recordEdit({ [field]: text }),
+    });
+    element.append(wrapper);
     return { field, label, input };
   });
 
@@ -50,8 +50,9 @@ export function createValueNotesForm(notes: ValueNotes, onEdit: () => void) {
     onEdit();
   }
 
-  const actionList = createActionList((actions) => recordEdit({ actions }));
-  element.append(actionList.element);
+  const principleList = createPrincipleList((principles) => recordEdit({ principles }), idPrefix);
+  const questions = createReflectionQuestions((answers) => recordEdit({ answers }), idPrefix);
+  element.append(principleList.element, questions.element);
 
   return {
     element,
@@ -64,7 +65,8 @@ export function createValueNotesForm(notes: ValueNotes, onEdit: () => void) {
         label.textContent = FIELD_COPY[field].label(value.name);
         input.value = note[field];
       }
-      actionList.show(note.actions, value.name);
+      principleList.show(note.principles, value.name);
+      questions.show(value.reflectionQuestions, note.answers);
     },
   };
 }

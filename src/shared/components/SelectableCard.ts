@@ -22,7 +22,11 @@ export function createSelectableCard(options: SelectableCardOptions) {
   description.className = 'value-card__description';
   description.textContent = options.description;
 
-  button.append(name, indicator, description);
+  const match = document.createElement('span');
+  match.className = 'value-card__match';
+  match.hidden = true;
+
+  button.append(name, indicator, description, match);
   button.addEventListener('click', options.onToggle);
 
   return {
@@ -30,6 +34,11 @@ export function createSelectableCard(options: SelectableCardOptions) {
     setSelected(selected: boolean): void {
       button.setAttribute('aria-pressed', String(selected));
       indicator.textContent = selected ? '✓' : '+';
+    },
+    /** Says why the card matched a search, such as which action mentions it; null says nothing. */
+    setMatch(reason: string | null): void {
+      match.textContent = reason ?? '';
+      match.hidden = reason === null;
     },
   };
 }

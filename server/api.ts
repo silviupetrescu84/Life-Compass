@@ -1,55 +1,50 @@
 import { timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { fileURLToPath } from 'node:url';
+import { toDayCheckIn } from '../src/features/check-ins/check-ins.ts';
+import { isDayKey } from '../src/shared/days.ts';
 import { isValueId } from '../src/features/values/values.data.ts';
+import { isPairKey, toConflict } from '../src/features/conflicts/conflicts.ts';
+import { toDayActions } from '../src/features/values/done-actions.ts';
 import { toNote } from '../src/features/values/values.notes.ts';
-import { CORE_STORAGE_KEY, NOTES_STORAGE_KEY, SELECTION_STORAGE_KEY } from '../src/shared/compass-data.ts';
-import type { CompassChanges, SelectionChanges } from '../src/shared/compass-data.ts';
-import { isValidSignupPassword, PASSWORD_REQUIREMENTS } from '../src/shared/password.ts';
+import {
+  CHECK_INS_STORAGE_KEY,
+  CONFLICTS_STORAGE_KEY,
+  DONE_ACTIONS_STORAGE_KEY,
+  ENTRY_KEYS,
+  NOTES_STORAGE_KEY,
+  SELECTION_KEYS,
+  type CompassChanges,
+  type EntryChanges,
+  type EntryKey,
+  type SelectionChanges,
+} from '../src/shared/compass-data.ts';
+import {
+  isValidLoginPassword,
+  isValidSignupPassword,
+  PASSWORD_MAX_LENGTH,
+  PASSWORD_MIN_LENGTH,
+  PASSWORD_REQUIREMENTS,
+  toEmail,
+} from '../src/shared/credentials.ts';
+import { NAME_REQUIREMENTS, toName } from '../src/shared/profile.ts';
+import { handleFriends, isFriendRoute } from './friends-api.ts';
+import { REQUEST_FAILED_MESSAGE } from '../src/shared/errors.ts';
+import { clientAddress } from './client-address.ts';
+import type { ServerConfig } from './config.ts';
 import { openDatabase, passwordDigest, SESSION_SECONDS } from './database.ts';
+import { createRateLimiter, type RateLimit } from './rate-limit.ts';
+import { parseJson, readJson, record, RequestError } from './request.ts';
 
 const COOKIE_NAME = 'life_compass_session';
-const MAX_BODY_BYTES = 12 * 1024 * 1024;
-const ATTEMPT_WINDOW = 60_000;
-const MAX_AUTH_ATTEMPTS = 15;
-
-class RequestError extends Error {
-  readonly status: number;
-
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
-
-function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new RequestError(400, 'Invalid request.');
-  return value as Record<string, unknown>;
-}
-
-async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
-  if (req.headers['content-type']?.split(';')[0] !== 'application/json') {
-    throw new RequestError(415, 'Expected JSON.');
-  }
-  const chunks: Buffer[] = [];
-  let length = 0;
-  for await (const chunk of req.iterator({ destroyOnReturn: false }) as AsyncIterable<Buffer>) {
-    length += chunk.length;
-    if (length > MAX_BODY_BYTES) throw new RequestError(413, 'The saved data is too large.');
-    chunks.push(chunk);
-  }
-  let value: unknown;
-  try {
-    value = JSON.parse(Buffer.concat(chunks).toString());
-  } catch {
-    throw new RequestError(400, 'Invalid JSON.');
-  }
-  return record(value);
-}
+const MINUTE = 60_000;
+/** Sign-up and sign-in attempts from one address, which slows anyone trying many accounts. */
+export const ADDRESS_LIMIT: RateLimit = { maxAttempts: 15, windowMs: MINUTE };
+/** Sign-in attempts for one email without success, from any address, which slows password guessing. */
+export const ACCOUNT_LIMIT: RateLimit = { maxAttempts: 10, windowMs: 15 * MINUTE };
 
 function selectionChanges(data: Record<string, unknown>): SelectionChanges {
   const changes: SelectionChanges = {};
-  for (const key of [SELECTION_STORAGE_KEY, CORE_STORAGE_KEY] as const) {
+  for (const key of SELECTION_KEYS) {
     const value = data[key];
     if (value === undefined) continue;
     if (value === null) {
@@ -57,12 +52,7 @@ function selectionChanges(data: Record<string, unknown>): SelectionChanges {
       continue;
     }
     if (typeof value !== 'string') throw new RequestError(400, 'Invalid compass data.');
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(value);
-    } catch {
-      throw new RequestError(400, 'Invalid compass data.');
-    }
+    const parsed = parseJson(value, 'Invalid compass data.');
     if (!Array.isArray(parsed) || !parsed.every((id) => typeof id === 'string')) {
       throw new RequestError(400, 'Invalid values selection.');
     }
@@ -71,12 +61,29 @@ function selectionChanges(data: Record<string, unknown>): SelectionChanges {
   return changes;
 }
 
-function noteEntries(input: unknown): Record<string, unknown> {
-  return Object.fromEntries(
-    Object.entries(record(input))
-      .filter(([id]) => isValueId(id))
-      .map(([id, note]) => [id, note === null ? null : toNote(note)]),
-  );
+/** Which entry IDs each collection allows, and how its entries are made valid. */
+const ENTRY_RULES: Record<
+  EntryKey,
+  { isId: (id: string) => boolean; toEntry: (input: unknown, id: string) => unknown }
+> = {
+  [NOTES_STORAGE_KEY]: { isId: isValueId, toEntry: toNote },
+  [CHECK_INS_STORAGE_KEY]: { isId: isDayKey, toEntry: toDayCheckIn },
+  [DONE_ACTIONS_STORAGE_KEY]: { isId: isDayKey, toEntry: toDayActions },
+  [CONFLICTS_STORAGE_KEY]: { isId: isPairKey, toEntry: toConflict },
+};
+
+/** Keeps the changes to allowed entries, each made valid; `null` removes an entry. */
+function entryChanges(key: EntryKey, input: unknown): EntryChanges {
+  const { clear, entries } = record(input);
+  const { isId, toEntry } = ENTRY_RULES[key];
+  return {
+    clear: clear === true,
+    entries: Object.fromEntries(
+      Object.entries(record(entries))
+        .filter(([id]) => isId(id))
+        .map(([id, entry]) => [id, entry === null ? null : toEntry(entry, id)]),
+    ),
+  };
 }
 
 function sessionToken(req: IncomingMessage): string {
@@ -99,21 +106,23 @@ function sendJson(res: ServerResponse, status: number, value: unknown): void {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(value));
 }
 
-export function createApi(
-  filename = process.env.LIFE_COMPASS_DB ?? fileURLToPath(new URL('../data/life-compass.sqlite', import.meta.url)),
-  appOrigin = process.env.APP_ORIGIN,
-) {
-  const db = openDatabase(filename);
-  const attempts = new Map<string, { count: number; expires: number }>();
+export type Api = ReturnType<typeof createApi>;
+/** The settings the API needs; only the database file is required. */
+export type ApiOptions = Pick<ServerConfig, 'databaseFile'> &
+  Partial<Pick<ServerConfig, 'appOrigin' | 'trustedProxies'>>;
 
-  function limitAuth(req: IncomingMessage): void {
-    const now = Date.now();
-    for (const [key, attempt] of attempts) if (attempt.expires <= now) attempts.delete(key);
-    const key = req.socket.remoteAddress ?? 'unknown';
-    const attempt = attempts.get(key) ?? { count: 0, expires: now + ATTEMPT_WINDOW };
-    if (attempt.count >= MAX_AUTH_ATTEMPTS) throw new RequestError(429, 'Too many attempts. Try again in a minute.');
-    attempt.count++;
-    attempts.set(key, attempt);
+/**
+ * The account API, stored in `databaseFile` (or `:memory:`). Without `appOrigin`, writes must come from
+ * the request's own host. With `trustedProxies`, sign-in limits use the address those proxies report.
+ */
+export function createApi({ databaseFile, appOrigin, trustedProxies = 0 }: ApiOptions) {
+  const db = openDatabase(databaseFile);
+  const addressAttempts = createRateLimiter(ADDRESS_LIMIT);
+  const accountAttempts = createRateLimiter(ACCOUNT_LIMIT);
+
+  function limitAddress(req: IncomingMessage): void {
+    const address = clientAddress(req.socket.remoteAddress, req.headers['x-forwarded-for'], trustedProxies);
+    if (!addressAttempts.tryAttempt(address)) throw new RequestError(429, 'Too many attempts. Try again in a minute.');
   }
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
@@ -142,35 +151,46 @@ export function createApi(
       }
       if (route === 'POST /api/signup' || route === 'POST /api/login') {
         const creating = route === 'POST /api/signup';
-        limitAuth(req);
+        limitAddress(req);
         const body = await readJson(req);
-        const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+        const email = toEmail(body.email);
         const { password } = body;
-        if (email.length > 254 || !/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\.[a-z0-9-]+$/.test(email)) {
-          throw new RequestError(400, 'Enter a valid email address.');
-        }
+        if (email === null) throw new RequestError(400, 'Enter a valid email address.');
+        const name = creating ? toName(body.name) : '';
+        if (name === null) throw new RequestError(400, NAME_REQUIREMENTS);
         if (
           typeof password !== 'string' ||
-          (creating ? !isValidSignupPassword(password) : password.length < 8 || password.length > 128)
+          !(creating ? isValidSignupPassword(password) : isValidLoginPassword(password))
         ) {
           throw new RequestError(
             400,
-            creating ? PASSWORD_REQUIREMENTS : 'Enter a password between 8 and 128 characters.',
+            creating
+              ? PASSWORD_REQUIREMENTS
+              : `Enter a password between ${PASSWORD_MIN_LENGTH} and ${PASSWORD_MAX_LENGTH} characters.`,
           );
         }
 
         let accountId: number;
         if (creating) {
-          const id = await db.createAccount(email, password);
+          const id = await db.createAccount(email, password, name);
           if (id === undefined)
             throw new RequestError(409, 'An account already exists for this email. Sign in instead.');
           accountId = id;
         } else {
+          // Counted before checking, so parallel guesses cannot slip past the limit. Unknown emails are
+          // limited the same way, so the limit does not reveal which emails have accounts.
+          if (!accountAttempts.tryAttempt(email)) {
+            throw new RequestError(
+              429,
+              `Too many sign-in attempts for this email. Try again in ${ACCOUNT_LIMIT.windowMs / MINUTE} minutes.`,
+            );
+          }
           const credentials = db.findCredentials(email);
           const digest = await passwordDigest(password, credentials?.salt ?? Buffer.alloc(16));
           if (!credentials || !timingSafeEqual(digest, credentials.password_hash)) {
             throw new RequestError(401, 'Email or password is incorrect.');
           }
+          accountAttempts.reset(email);
           accountId = credentials.id;
         }
         const nextToken = db.issueSession(accountId, token);
@@ -182,13 +202,24 @@ export function createApi(
         requireAccount();
         const body = await readJson(req);
         const changes: CompassChanges = selectionChanges(body);
-        if (body[NOTES_STORAGE_KEY] !== undefined) {
-          const notes = record(body[NOTES_STORAGE_KEY]);
-          changes[NOTES_STORAGE_KEY] = { clear: notes.clear === true, entries: noteEntries(notes.entries) };
-        }
+        for (const key of ENTRY_KEYS) if (body[key] !== undefined) changes[key] = entryChanges(key, body[key]);
         // A concurrent logout may have revoked access while the request body was arriving.
         db.save(requireAccount(), changes);
         res.writeHead(204).end();
+        return;
+      }
+      if (route === 'PUT /api/profile') {
+        requireAccount();
+        const name = toName((await readJson(req)).name);
+        if (name === null) throw new RequestError(400, NAME_REQUIREMENTS);
+        db.setName(requireAccount(), name);
+        res.writeHead(204).end();
+        return;
+      }
+      if (isFriendRoute(route)) {
+        requireAccount();
+        const body = req.method === 'GET' ? {} : await readJson(req);
+        sendJson(res, 200, handleFriends(route, db.friends, requireAccount(), body));
         return;
       }
       if (route === 'POST /api/logout') {
@@ -207,7 +238,7 @@ export function createApi(
       if (error instanceof RequestError) sendJson(res, error.status, { error: error.message });
       else {
         console.error(error);
-        sendJson(res, 500, { error: 'Life Compass could not complete the request. Try again.' });
+        sendJson(res, 500, { error: REQUEST_FAILED_MESSAGE });
       }
     }
   }

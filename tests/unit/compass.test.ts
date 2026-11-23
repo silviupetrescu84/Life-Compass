@@ -15,6 +15,9 @@ import {
 } from '../../src/features/compass/compass.layout';
 import { blockedStorage, memoryStorage, readJson } from '../support/storage';
 
+const ids = library.values.map((value) => value.id);
+const firstSix = ids.slice(0, CORE_VALUE_COUNT);
+
 // Compass widths for screens 600px wide and up (the page has 24px padding on each side).
 const COMPASS_WIDTHS = [552, 580, 600, 620, 640];
 
@@ -74,7 +77,6 @@ test('pointing at the compass picks the nearest axis and the nearest rating leve
 
 test('only exactly six values can be confirmed, and a confirmed compass restores after reload', () => {
   expect(CORE_VALUE_COUNT).toBe(6);
-  const ids = library.values.map((value) => value.id);
   for (const count of [0, 1, 5, 7, 8]) {
     const state = createValuesState(memoryStorage());
     for (const id of ids.slice(0, count)) state.toggle(id);
@@ -85,14 +87,14 @@ test('only exactly six values can be confirmed, and a confirmed compass restores
 
   const storage = memoryStorage();
   const state = createValuesState(storage);
-  for (const id of ids.slice(0, 6)) state.toggle(id);
+  for (const id of firstSix) state.toggle(id);
   expect(state.hasCoreValues()).toBe(false);
   expect(state.canContinue()).toBe(true);
   expect(state.confirmCoreValues()).toBe(true);
   const restored = createValuesState(storage);
   expect(restored.hasCoreValues()).toBe(true);
-  expect([...restored.getSelectedIds()]).toStrictEqual(ids.slice(0, 6));
-  expect(readJson(storage, CORE_STORAGE_KEY)).toStrictEqual(ids.slice(0, 6));
+  expect([...restored.getSelectedIds()]).toStrictEqual(firstSix);
+  expect(readJson(storage, CORE_STORAGE_KEY)).toStrictEqual(firstSix);
 
   restored.toggle(ids[6]!);
   expect(restored.hasCoreValues(), 'changing the selection needs a new confirmation').toBe(false);
@@ -110,11 +112,10 @@ test('a compass saved with fewer than six values is not restored, but its select
   expect([...state.getSelectedIds()]).toStrictEqual(['love', 'trust', 'honesty']);
 
   // A confirmation for part of the current selection does not confirm all six.
-  const six = library.values.slice(0, 6).map((value) => value.id);
   const partial = createValuesState(
     memoryStorage({
-      [SELECTION_STORAGE_KEY]: JSON.stringify(six),
-      [CORE_STORAGE_KEY]: JSON.stringify(six.slice(0, 3)),
+      [SELECTION_STORAGE_KEY]: JSON.stringify(firstSix),
+      [CORE_STORAGE_KEY]: JSON.stringify(firstSix.slice(0, 3)),
     }),
   );
   expect(partial.getSelectedIds().size).toBe(6);
@@ -124,9 +125,8 @@ test('a compass saved with fewer than six values is not restored, but its select
 test('reset clears only Life Compass keys; unavailable storage remains usable', () => {
   const storage = memoryStorage();
   storage.setItem('unrelated-key', 'keep');
-  const six = library.values.slice(0, 6).map((value) => value.id);
   const state = createValuesState(storage);
-  for (const id of six) state.toggle(id);
+  for (const id of firstSix) state.toggle(id);
   expect(state.confirmCoreValues()).toBe(true);
   expect(storage.getItem(CORE_STORAGE_KEY)).not.toBe(null);
   state.reset();
@@ -136,7 +136,7 @@ test('reset clears only Life Compass keys; unavailable storage remains usable', 
   expect(storage.getItem(CORE_STORAGE_KEY)).toBe(null);
   expect(storage.getItem('unrelated-key')).toBe('keep');
   const fallback = createValuesState(blockedStorage());
-  for (const id of six) fallback.toggle(id);
+  for (const id of firstSix) fallback.toggle(id);
   expect(fallback.confirmCoreValues()).toBe(true);
   expect(fallback.isPersistenceAvailable()).toBe(false);
   fallback.reset();
@@ -164,4 +164,20 @@ test('selection listeners receive the current selection and every change; unknow
   state.toggle('trust');
   expect(seen).toStrictEqual([[], ['love'], ['love', 'trust']]);
   expect(readJson(storage, SELECTION_STORAGE_KEY)).toStrictEqual(['love', 'trust']);
+});
+
+test('replacing the selection keeps only known values, once each, and needs confirming again', () => {
+  const storage = memoryStorage();
+  const state = createValuesState(storage);
+  for (const id of firstSix) state.toggle(id);
+  expect(state.confirmCoreValues()).toBe(true);
+  const seen: string[][] = [];
+  state.subscribe((ids) => seen.push([...ids]));
+
+  state.replace(['joy', 'outdated-id', 'love', 'joy']);
+  expect([...state.getSelectedIds()]).toStrictEqual(['joy', 'love']);
+  expect(state.hasCoreValues(), 'a new selection is not yet a compass').toBe(false);
+  expect(storage.getItem(CORE_STORAGE_KEY)).toBe(null);
+  expect(readJson(storage, SELECTION_STORAGE_KEY)).toStrictEqual(['joy', 'love']);
+  expect(seen.at(-1), 'listeners hear of it').toStrictEqual(['joy', 'love']);
 });

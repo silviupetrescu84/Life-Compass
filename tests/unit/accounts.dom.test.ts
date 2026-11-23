@@ -1,132 +1,45 @@
 // @vitest-environment happy-dom
 import { expect, test, vi } from 'vitest';
+import { createAccountStorage } from '../../src/app/accounts';
 import {
+  CHECK_INS_STORAGE_KEY,
   CORE_STORAGE_KEY,
   NOTES_STORAGE_KEY,
   SELECTION_STORAGE_KEY,
   type AccountSession,
 } from '../../src/shared/compass-data';
-import { createAccountStorage } from '../../src/app/accounts';
-import { noteSaveButton, rate, ratingOf } from '../support/app';
-import { $, $$, required, text, type } from '../support/dom';
+import {
+  checkInSaveButton,
+  CONTINUE_BUTTON,
+  noteField,
+  noteSaveButton,
+  rate,
+  ratingOf,
+  SIX_VALUES,
+  toggleValues,
+} from '../support/app';
+import { TODAY, useFixedToday } from '../support/clock';
+import { $, findByText, text, type } from '../support/dom';
 import { useFakeLayout } from '../support/fake-layout';
+import { everyEntryCleared, note, SIX_VALUE_IDS, sixValuesAt } from '../support/fixtures';
+import { badSave, button, heading, json, navButton, noContent, requestBody, startApp } from '../support/main-app';
 
 useFakeLayout();
+useFixedToday();
+const CHECK_IN = 'How did you live your values?';
 
-const ids = ['love', 'trust', 'kindness', 'patience', 'honesty', 'courage'];
 const session: AccountSession = {
   accountId: 1,
   email: 'person@example.test',
+  name: 'Sam Rivers',
+  friendRequests: 0,
   data: {
-    [SELECTION_STORAGE_KEY]: JSON.stringify(ids),
-    [CORE_STORAGE_KEY]: JSON.stringify(ids),
+    [SELECTION_STORAGE_KEY]: JSON.stringify(SIX_VALUE_IDS),
+    [CORE_STORAGE_KEY]: JSON.stringify(SIX_VALUE_IDS),
   },
 };
-const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status });
-const noContent = () => new Response(null, { status: 204 });
-const badSave = () => json({ error: 'Save failed. Try again.' }, 500);
 
-function startApp() {
-  document.body.innerHTML = '<div id="app"></div>';
-  vi.resetModules();
-  return import('../../src/app/main');
-}
-
-const heading = () => [...document.querySelectorAll('main h1')].find((item) => !item.closest('[hidden]'))?.textContent;
-const button = (selector: string) => $<HTMLButtonElement>(document, selector);
-function submit(password = 'Long password!') {
-  type($<HTMLInputElement>(document, '#account-email'), session.email);
-  type($<HTMLInputElement>(document, '#account-password'), password);
-  $(document, '.account-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-}
-
-test('requires a root and shows the account gate only after checking the session', async () => {
-  vi.resetModules();
-  await expect(import('../../src/app/main')).rejects.toThrow('Application root is missing.');
-  const fetch = vi
-    .fn<typeof globalThis.fetch>()
-    .mockRejectedValueOnce(new Error('Offline'))
-    .mockResolvedValueOnce(json(null));
-  vi.stubGlobal('fetch', fetch);
-  await startApp();
-  expect(text(document, '.site-header .brand').trim()).toBe('Life Compass');
-  expect(document.querySelector('.values-results')).toBeNull();
-  await vi.waitFor(() => expect(text(document, 'main [role="status"]')).toContain('Could not connect'));
-  button('main button').click();
-  await vi.waitFor(() => expect(heading()).toBe('Sign in'));
-});
-
-test('signs in, restores a compass, and logs out without keeping the compass on screen', async () => {
-  const fetch = vi
-    .fn<typeof globalThis.fetch>()
-    .mockResolvedValueOnce(json(null))
-    .mockResolvedValueOnce(new Response('unavailable', { status: 503 }))
-    .mockResolvedValueOnce(json(session))
-    .mockResolvedValueOnce(noContent());
-  vi.stubGlobal('fetch', fetch);
-  await startApp();
-  await vi.waitFor(() => expect(heading()).toBe('Sign in'));
-  submit('long password');
-  submit();
-  await vi.waitFor(() => expect(text(document, '.account-error')).toContain('could not complete'));
-  submit('long password');
-  await vi.waitFor(() => expect(heading()).toBe('Your Life Compass'));
-  expect(text(document, '.account-email')).toBe(session.email);
-
-  button('.logout-button').click();
-  await vi.waitFor(() => expect(heading()).toBe('Sign in'));
-  expect(fetch.mock.calls.map(([path]) => path)).toEqual(['/api/session', '/api/login', '/api/login', '/api/logout']);
-  expect(document.querySelector('.compass-screen')).toBeNull();
-});
-
-test('creates an account with credentials only when the browser has saved compass data', async () => {
-  const fetch = vi
-    .fn<typeof globalThis.fetch>()
-    .mockResolvedValueOnce(json(null))
-    .mockResolvedValueOnce(json({ ...session, data: {} }, 201));
-  vi.stubGlobal('fetch', fetch);
-  localStorage.setItem(SELECTION_STORAGE_KEY, JSON.stringify(['love']));
-  localStorage.setItem(NOTES_STORAGE_KEY, JSON.stringify({ love: { reflection: 'From this browser' } }));
-  await startApp();
-  await vi.waitFor(() => expect(heading()).toBe('Sign in'));
-  button('.account-switch').click();
-  button('.account-switch').click();
-  expect(heading()).toBe('Sign in');
-  button('.account-switch').click();
-  expect(heading()).toBe('Create account');
-  expect([...document.querySelectorAll('.account-form input')].map((input) => input.getAttribute('type'))).toEqual([
-    'email',
-    'password',
-  ]);
-  submit();
-  await vi.waitFor(() => expect(heading()).toBe('What matters most to you?'));
-  expect(text(document, '.selection-count')).toBe('0 of 6 values selected');
-  const [path, options] = fetch.mock.calls[1]!;
-  expect(path).toBe('/api/signup');
-  expect(JSON.parse(options!.body as string)).toEqual({
-    email: session.email,
-    password: 'Long password!',
-  });
-});
-
-test('shows password requirements and blocks invalid passwords before submitting signup', async () => {
-  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(json(null));
-  vi.stubGlobal('fetch', fetch);
-  await startApp();
-  await vi.waitFor(() => expect(heading()).toBe('Sign in'));
-  button('.account-switch').click();
-  const requirements = text(document, '#account-password-hint');
-  expect(requirements).toContain('8–128 characters');
-  expect(requirements).toContain('one uppercase letter and one special character');
-  for (const password of ['Abcdef!', 'abcdefg!', 'Abcdefg ', 'A!' + 'b'.repeat(127)]) {
-    submit(password);
-    expect(text(document, '.account-error')).toBe(requirements);
-  }
-  expect(fetch).toHaveBeenCalledTimes(1);
-  expect(document.activeElement?.id).toBe('account-password');
-});
-
-test('saves account selections and notes, retries failed changes, and clears the account compass', async () => {
+test('saves account selections, check-ins, and notes, retries failed changes, and clears the account compass', async () => {
   const fetch = vi
     .fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(json({ ...session, data: {} }))
@@ -138,51 +51,54 @@ test('saves account selections and notes, retries failed changes, and clears the
   vi.stubGlobal('fetch', fetch);
   await startApp();
   await vi.waitFor(() => expect(heading()).toBe('What matters most to you?'));
+  const checkInStatus = () => text(document, '.check-in-save [role="status"]');
   const main = $(document, 'main');
   const before = new Event('beforeunload', { cancelable: true });
   window.dispatchEvent(before);
   expect(before.defaultPrevented).toBe(false);
-  for (const name of ['Love', 'Trust', 'Kindness', 'Patience', 'Honesty', 'Courage']) {
-    const card = required(
-      $$(main, '.value-card').find((el) => el.querySelector('.value-card__name')?.textContent === name),
-      name,
-    );
-    card.click();
-  }
-  button('.selection-bar button').click();
+  toggleValues(main, ...SIX_VALUES);
+  button(CONTINUE_BUTTON).click();
   const pending = new Event('beforeunload', { cancelable: true });
   window.dispatchEvent(pending);
   expect(pending.defaultPrevented).toBe(true);
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
-  expect(JSON.parse(fetch.mock.calls[1]![1]!.body as string)).toEqual(session.data);
+  expect(requestBody(fetch, 1)).toEqual(session.data);
 
-  rate(main, 'Love', 5);
-  expect(ratingOf(main, 'Love')).toBe(5);
-  noteSaveButton(main).click();
-  expect(text(main, '.compass-save [role="status"]')).toBe('Saving…');
+  expect(heading()).toBe(CHECK_IN);
+  rate(main, 'Love', 4);
+  expect(ratingOf(main, 'Love')).toBe(4);
+  checkInSaveButton(main).click();
+  expect(checkInStatus()).toBe('Saving…');
   await vi.waitFor(() => expect(text(document, '.account-feedback p')).toContain('Save failed'));
+  expect(checkInStatus(), 'the failure is explained above, with Retry').toBe('Not saved to your account yet.');
   button('.account-feedback button').click();
   await vi.waitFor(() => expect(button('.account-feedback button').hidden).toBe(true));
   expect(fetch.mock.calls[2]![1]!.body).toBe(fetch.mock.calls[3]![1]!.body);
-  expect(JSON.parse(fetch.mock.calls[3]![1]!.body as string)).toEqual({
-    [NOTES_STORAGE_KEY]: { entries: { love: { definition: '', reflection: '', rating: 5, actions: [] } } },
+  expect(requestBody(fetch, 3)).toEqual({
+    [CHECK_INS_STORAGE_KEY]: { entries: { [TODAY]: { general: { ...sixValuesAt(5), love: 4 } } } },
   });
 
+  navButton('My values').click();
+  findByText(main, 'button.compass-value', 'Love').click();
+  type(noteField(main, 'definition'), 'Care in action');
   noteSaveButton(main).click();
-  await vi.waitFor(() => expect(text(main, '.compass-save [role="status"]')).toBe('Saved to your account.'));
+  await vi.waitFor(() => expect(text(main, '.notes-save [role="status"]')).toBe('Saved to your account.'));
+  expect(requestBody(fetch, 4)).toEqual({
+    [NOTES_STORAGE_KEY]: { entries: { love: note({ definition: 'Care in action' }) } },
+  });
   button('.restart-button').click();
   button('.confirm-restart').click();
-  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(5));
-  expect(JSON.parse(fetch.mock.calls[4]![1]!.body as string)).toEqual({
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(6));
+  expect(requestBody(fetch, 5)).toEqual({
     [SELECTION_STORAGE_KEY]: null,
     [CORE_STORAGE_KEY]: null,
-    [NOTES_STORAGE_KEY]: { clear: true, entries: {} },
+    ...everyEntryCleared(),
   });
   button('.logout-button').click();
-  await vi.waitFor(() => expect(heading()).toBe('Sign in'));
+  await vi.waitFor(() => expect(heading()).toBe('What matters most to you?'));
 });
 
-test('lets the user stay on the compass or log out when a pending save fails', async () => {
+test('lets the user stay or log out when a pending save fails', async () => {
   const fetch = vi
     .fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(json(session))
@@ -196,11 +112,11 @@ test('lets the user stay on the compass or log out when a pending save fails', a
   const confirm = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
   vi.stubGlobal('confirm', confirm);
   await startApp();
-  await vi.waitFor(() => expect(heading()).toBe('Your Life Compass'));
+  await vi.waitFor(() => expect(heading()).toBe(CHECK_IN));
   const main = $(document, 'main');
   rate(main, 'Love', 4);
-  noteSaveButton(main).click();
-  await vi.waitFor(() => expect(noteSaveButton(main).disabled).toBe(false));
+  checkInSaveButton(main).click();
+  await vi.waitFor(() => expect(checkInSaveButton(main).disabled).toBe(false));
 
   button('.logout-button').click();
   await vi.waitFor(() => expect(button('.logout-button').disabled).toBe(false));
@@ -209,8 +125,9 @@ test('lets the user stay on the compass or log out when a pending save fails', a
 
   button('.logout-button').click();
   await vi.waitFor(() => expect(text(document, '.account-feedback p')).toBe('Could not log out.'));
+  expect($(document, '.account-feedback').classList.contains('is-error')).toBe(true);
   button('.logout-button').click();
-  await vi.waitFor(() => expect(heading()).toBe('Sign in'));
+  await vi.waitFor(() => expect(heading()).toBe('What matters most to you?'));
 });
 
 test('merges failed batches with new edits and drains edits made while a save is in flight', async () => {
@@ -243,13 +160,43 @@ test('merges failed batches with new edits and drains edits made while a save is
 
   const saved = account.save();
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
-  expect(JSON.parse(fetch.mock.calls[1]![1]!.body as string)).toEqual({
+  expect(requestBody(fetch, 1)).toEqual({
     [NOTES_STORAGE_KEY]: { entries: { love: { rating: 5 }, trust: { rating: 4 } } },
   });
   storage.removeItem(NOTES_STORAGE_KEY);
   second.resolve(noContent());
   expect(await saved).toBe(true);
-  expect(JSON.parse(fetch.mock.calls[2]![1]!.body as string)).toEqual({
+  expect(requestBody(fetch, 2)).toEqual({
     [NOTES_STORAGE_KEY]: { entries: { love: null, trust: null } },
+  });
+});
+
+test('staging everything queues the whole compass, replacing whatever notes and check-ins the account had', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(noContent());
+  vi.stubGlobal('fetch', fetch);
+  const data = {
+    ...session.data,
+    [NOTES_STORAGE_KEY]: JSON.stringify({ love: { reflection: 'From this device' } }),
+    [CHECK_INS_STORAGE_KEY]: JSON.stringify({ [TODAY]: { general: { love: 4 } } }),
+  };
+  const account = createAccountStorage({ ...session, data }, vi.fn());
+  expect(account.hasPendingChanges()).toBe(false);
+  account.stageAll();
+  expect(await account.save()).toBe(true);
+  expect(requestBody(fetch, 0)).toEqual({
+    ...session.data,
+    ...everyEntryCleared({
+      [NOTES_STORAGE_KEY]: { love: { reflection: 'From this device' } },
+      [CHECK_INS_STORAGE_KEY]: { [TODAY]: { general: { love: 4 } } },
+    }),
+  });
+
+  const empty = createAccountStorage({ ...session, data: {} }, vi.fn());
+  empty.stageAll();
+  await empty.save();
+  expect(requestBody(fetch, 1), 'with nothing to move, everything is cleared').toEqual({
+    [SELECTION_STORAGE_KEY]: null,
+    [CORE_STORAGE_KEY]: null,
+    ...everyEntryCleared(),
   });
 });

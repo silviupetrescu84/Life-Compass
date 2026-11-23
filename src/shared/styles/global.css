@@ -27,8 +27,33 @@ a {
 button {
   font: inherit;
 }
+/* The header stays at the top of the window, above everything that scrolls under it. */
 .site-header {
+  position: sticky;
+  z-index: 20;
+  top: 0;
   border-bottom: 1px solid #e1e5db;
+  background: #f7f8f2;
+}
+.site-nav {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin-left: auto;
+}
+.site-nav[hidden] {
+  display: none;
+}
+/* On wider screens, a line sets the navigation apart from the account's own links. */
+@media (min-width: 481px) {
+  .site-nav:not([hidden]) + .account-controls {
+    padding-left: 20px;
+    border-left: 1px solid #dce2d7;
+  }
+}
+.nav-button[aria-current='page'] {
+  font-weight: 700;
+  text-decoration-thickness: 2px;
 }
 .site-header__inner {
   max-width: 1160px;
@@ -292,6 +317,7 @@ h2 {
   display: none !important;
 }
 html {
+  scroll-padding-top: calc(var(--header-height, 0px) + 12px);
   scroll-padding-bottom: calc(var(--selection-bar-height, 150px) + 24px);
 }
 .main-content {
@@ -326,6 +352,20 @@ textarea {
   color: #626c63;
   cursor: not-allowed;
 }
+.secondary-button {
+  min-height: 44px;
+  padding: 12px 20px;
+  border: 1px solid var(--green);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--green);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.secondary-button:hover {
+  background: #eff4e9;
+}
 .text-button {
   padding: 10px 0;
   background: transparent;
@@ -338,16 +378,17 @@ textarea {
   margin-bottom: 30px;
 }
 .filters label,
-.value-notes > label,
-.value-actions label {
+.text-field label,
+.add-form label {
   display: block;
   font-size: 14px;
   font-weight: 600;
   margin-bottom: 10px;
 }
 .filters input,
-.value-notes textarea,
-.value-actions input[type='text'] {
+.text-field textarea,
+.principle__text,
+.add-form input {
   width: 100%;
   min-height: 48px;
   border: 1px solid #aab7a7;
@@ -414,7 +455,13 @@ textarea {
 .main-content--compass {
   padding-bottom: 56px;
 }
-.compass-screen {
+.compass-screen,
+.check-in-screen,
+.evolution-screen,
+.quiz-screen,
+.conflict-screen,
+.connections-screen,
+.value-screen {
   max-width: 760px;
   margin: 0 auto;
 }
@@ -479,6 +526,10 @@ textarea {
 .compass-rating-handle {
   cursor: pointer;
 }
+/* Overall ratings follow from check-ins, so that chart is not clickable. */
+.compass-svg--readonly * {
+  cursor: default;
+}
 .compass-rating-handle circle {
   fill: var(--green);
   stroke: #fdfefb;
@@ -534,9 +585,17 @@ textarea {
   cursor: pointer;
   box-shadow: 0 3px 12px #253e3508;
 }
-.compass-value:hover {
+button.compass-value:hover {
   background: #eff4e9;
   border-color: #78917c;
+}
+/* On the check-in, names are labels beside the rating sliders. */
+.compass-value--label {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  cursor: default;
 }
 .compass-value[aria-pressed='true'] {
   border-color: #335c46;
@@ -558,6 +617,7 @@ textarea {
   transform: translate(0, -50%);
 }
 .compass-detail {
+  position: relative;
   padding: 24px;
   border: 1px solid #dce2d7;
   border-radius: 14px;
@@ -602,11 +662,12 @@ textarea {
   font-size: 15px;
   font-weight: 600;
 }
-.value-notes > label:not(:first-of-type) {
+.text-field + .text-field {
   margin-top: 22px;
 }
-.value-notes .value-notes__hint {
+.field-hint {
   margin: -4px 0 10px;
+  color: var(--muted);
   font-size: 13px;
 }
 .compass-save {
@@ -620,39 +681,32 @@ textarea {
 .compass-save .storage-note {
   margin: 0;
 }
-.value-notes textarea {
+.text-field textarea {
   display: block;
   resize: vertical;
   line-height: 1.6;
 }
-.value-actions {
+.principles,
+.reflection-questions {
   margin-top: 28px;
 }
-.value-actions__list {
+.reflection-questions__list {
+  margin-top: 20px;
+}
+.principles__list {
   display: grid;
   gap: 8px;
   margin: 0 0 16px;
   padding: 0;
   list-style: none;
 }
-.value-action,
-.value-actions__add-row {
+.principle,
+.add-form__row {
   display: flex;
   align-items: center;
   gap: 10px;
 }
-.value-action input[type='checkbox'] {
-  flex-shrink: 0;
-  width: 20px;
-  height: 20px;
-  margin: 0;
-  accent-color: var(--green);
-}
-.value-action.is-done .value-action__text {
-  color: var(--muted);
-  text-decoration: line-through;
-}
-.value-actions__count {
+.list-count {
   margin: 10px 0 0;
   color: var(--muted);
   font-size: 12px;
@@ -694,9 +748,10 @@ textarea {
 .account-controls[hidden] {
   display: none;
 }
-.account-email {
-  color: var(--muted);
-  font-size: 13px;
+/* The signed-in person's name, which opens their profile; a long name is cut short. */
+.profile-button {
+  min-width: 0;
+  max-width: 16em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -737,6 +792,43 @@ textarea {
   color: inherit;
   font: inherit;
 }
+.password-field {
+  position: relative;
+  margin-bottom: 12px;
+}
+.account-form .password-field input {
+  margin-bottom: 0;
+  /* Room for the eye button, so text never runs under it. */
+  padding-right: 52px;
+}
+.password-toggle {
+  position: absolute;
+  top: 50%;
+  right: 2px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  transform: translateY(-50%);
+  cursor: pointer;
+}
+.password-toggle:hover {
+  color: var(--green);
+}
+.password-toggle svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .account-password-hint,
 .account-error {
   margin: 0 0 8px;
@@ -746,7 +838,7 @@ textarea {
   color: var(--muted);
 }
 .account-error,
-.account-feedback {
+.account-feedback.is-error {
   color: #7a3527;
 }
 .account-error:empty {
@@ -756,9 +848,7 @@ textarea {
   margin-top: 16px;
 }
 .account-feedback {
-  position: sticky;
-  z-index: 3;
-  top: 0;
+  color: var(--green);
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -774,4 +864,1320 @@ textarea {
 }
 .account-feedback p:not(:empty) {
   margin-block: 10px;
+}
+.account-controls .primary-button {
+  flex-shrink: 0;
+  padding: 10px 16px;
+}
+.account-back {
+  margin-bottom: 12px;
+}
+.account-card h1:has(+ .account-introduction) {
+  margin-bottom: 12px;
+}
+.account-introduction {
+  margin: 0 0 24px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.compass-account {
+  max-width: 560px;
+  margin: 28px auto 0;
+  padding: 24px;
+  border: 1px solid #dce2d7;
+  border-radius: 14px;
+  background: #fdfefb;
+  text-align: center;
+}
+.compass-account h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+.compass-account p {
+  margin: 0 0 16px;
+  color: var(--muted);
+  line-height: 1.7;
+}
+@media (max-width: 480px) {
+  /* Always in view, so the header is kept compact on a phone. */
+  .site-header__inner {
+    flex-wrap: wrap;
+    gap: 10px 12px;
+    padding: 12px 20px;
+  }
+  .account-controls {
+    gap: 12px;
+  }
+  .site-nav {
+    gap: 12px;
+    margin-left: 0;
+  }
+  .site-nav .text-button,
+  .account-controls .text-button {
+    font-size: 14px;
+  }
+}
+
+.check-in-screen .compass-save {
+  justify-content: center;
+}
+.check-in-calendar-title {
+  justify-content: center;
+  margin: 44px 0 14px;
+}
+.calendar {
+  max-width: 360px;
+  margin: 0 auto 28px;
+  padding: 16px;
+  border: 1px solid #dce2d7;
+  border-radius: 14px;
+  background: #fdfefb;
+}
+.calendar__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.calendar__header h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+}
+.calendar__step {
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--green);
+  font-size: 22px;
+  cursor: pointer;
+}
+.calendar__step:hover:not(:disabled) {
+  background: #eff4e9;
+}
+.calendar__step:disabled {
+  color: #b7c0b3;
+  cursor: not-allowed;
+}
+.calendar__weekdays,
+.calendar__days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+  text-align: center;
+}
+.calendar__weekdays {
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.calendar__day {
+  position: relative;
+  aspect-ratio: 1;
+  min-height: 36px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.calendar__day:hover:not(:disabled) {
+  background: #eff4e9;
+}
+.calendar__day:disabled {
+  color: #b7c0b3;
+  cursor: not-allowed;
+}
+.calendar__day[aria-current='date'] {
+  border-color: #aab7a7;
+  font-weight: 700;
+}
+/* A dot under the number marks a day with every area checked in; half a dot, a day with some. */
+.calendar__day.is-checked-in::after,
+.calendar__day.is-partly-checked-in::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 5px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--green);
+  transform: translateX(-50%);
+}
+.calendar__day[aria-pressed='true'] {
+  background: var(--green);
+  color: white;
+}
+.calendar__day.is-partly-checked-in::after {
+  background: linear-gradient(90deg, var(--green) 50%, transparent 50%);
+  box-shadow: inset 0 0 0 1px var(--green);
+}
+.calendar__day[aria-pressed='true'].is-checked-in::after {
+  background: white;
+}
+.calendar__day[aria-pressed='true'].is-partly-checked-in::after {
+  background: linear-gradient(90deg, white 50%, transparent 50%);
+  box-shadow: inset 0 0 0 1px white;
+}
+
+.daily-actions {
+  margin-top: 18px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: #eff4e9;
+}
+.daily-actions h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.evolution-button {
+  margin-top: 16px;
+}
+.evolution-back {
+  margin-top: 24px;
+}
+.evolution-screen .introduction {
+  padding-top: 16px;
+}
+.evolution-periods,
+.evolution-custom {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.evolution-custom {
+  align-items: center;
+  gap: 8px 16px;
+}
+.evolution-custom label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.evolution-custom input {
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid #c7d0c3;
+  border-radius: 8px;
+  background: white;
+  color: inherit;
+  font: inherit;
+}
+.evolution-custom .account-error {
+  flex-basis: 100%;
+  text-align: center;
+}
+.evolution-chart {
+  padding: 16px 12px;
+  border: 1px solid #dce2d7;
+  border-radius: 14px;
+  background: #fdfefb;
+}
+.evolution-caption {
+  margin: 0 0 8px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+.evolution-caption:empty {
+  display: none;
+}
+.evolution-stage {
+  position: relative;
+  width: 100%;
+  height: 260px;
+}
+.evolution-stage[hidden] {
+  display: none;
+}
+.evolution-svg {
+  display: block;
+  overflow: visible;
+}
+.evolution-grid {
+  stroke: #e1e7dc;
+  stroke-width: 1;
+}
+.evolution-label {
+  fill: var(--muted);
+  font-size: 11px;
+  text-anchor: middle;
+}
+.evolution-label--rating {
+  text-anchor: end;
+  dominant-baseline: central;
+}
+.evolution-line {
+  fill: none;
+  stroke: var(--green);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.evolution-point circle {
+  fill: var(--green);
+  stroke: #fdfefb;
+  stroke-width: 2;
+}
+/* Small dots, when points are close together, have no outline to blur them. */
+.evolution-point.is-small circle {
+  stroke: none;
+}
+/* A click above any point shows its day, or the days it averages. */
+.evolution-svg {
+  cursor: pointer;
+}
+.evolution-point:focus {
+  outline: none;
+}
+.evolution-point:focus-visible circle {
+  stroke: var(--focus);
+  stroke-width: 3;
+}
+.evolution-empty {
+  margin: 0;
+  padding: 48px 0;
+  text-align: center;
+  color: var(--muted);
+}
+
+/* Every tab stays in view: on narrow screens they get more compact, and wrap if they still do not fit. */
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px;
+  max-width: 640px;
+  margin: 0 auto 20px;
+  border-bottom: 1px solid #dce2d7;
+}
+.tab {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  cursor: pointer;
+}
+.tab:hover {
+  color: var(--green);
+}
+.tab[aria-selected='true'] {
+  border-bottom-color: var(--green);
+  color: var(--green);
+  font-weight: 600;
+}
+@media (max-width: 480px) {
+  .tab {
+    gap: 3px;
+    padding: 10px 7px;
+    font-size: 13px;
+  }
+}
+.tab__done {
+  display: none;
+  color: var(--green);
+  font-weight: 700;
+}
+.tab.is-done .tab__done {
+  display: inline;
+}
+
+/* Read by screen readers, but not shown. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.evolution-title {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.evolution-title h1 {
+  margin: 0;
+}
+.value-step {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid #c8d2c3;
+  border-radius: 50%;
+  background: #fdfefb;
+  color: var(--green);
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+}
+.value-step:hover {
+  background: #eff4e9;
+}
+.value-step[hidden] {
+  display: none;
+}
+
+/* Today's suggestions each have a round checkmark; a filled one means it was done today. */
+.daily-actions__suggestions {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  line-height: 1.5;
+}
+.daily-actions__suggestions li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.done-toggle {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1.5px solid var(--green);
+  border-radius: 50%;
+  background: #fdfefb;
+  color: transparent;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.done-toggle:hover:not(:disabled) {
+  color: #9bb39c;
+}
+.done-toggle[aria-pressed='true'] {
+  background: var(--green);
+  color: white;
+}
+.done-toggle:disabled {
+  border-color: #b7c0b3;
+  cursor: not-allowed;
+}
+.daily-actions h4 {
+  margin: 20px 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.done-today {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding-left: 20px;
+  line-height: 1.5;
+}
+.done-today:empty {
+  display: none;
+}
+.daily-actions .add-form {
+  margin-top: 14px;
+}
+.done-today li span {
+  margin-right: 12px;
+}
+.done-today .text-button {
+  min-height: 32px;
+  padding: 4px 0;
+  font-size: 13px;
+}
+.evolution-day {
+  margin-top: 16px;
+  padding: 20px 24px;
+  border: 1px solid #dce2d7;
+  border-radius: 14px;
+  background: #fdfefb;
+}
+.evolution-day h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+.evolution-day h3 {
+  margin: 16px 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.evolution-day ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 20px;
+  line-height: 1.5;
+}
+.evolution-day__none {
+  margin: 0;
+  color: var(--muted);
+}
+.evolution-day__none:empty {
+  display: none;
+}
+
+.quiz-button {
+  margin-top: 20px;
+}
+.quiz-result {
+  margin: 16px 0 0;
+  color: var(--green);
+  font-weight: 600;
+}
+.quiz-result:empty {
+  display: none;
+}
+.quiz-leave {
+  margin-top: 24px;
+}
+.quiz-screen .introduction {
+  padding-top: 16px;
+}
+.quiz-progress,
+.quiz-hint {
+  margin: 0 0 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+}
+.quiz-questions,
+.quiz-answers {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.quiz-questions h2 {
+  display: block;
+  margin: 0;
+}
+.quiz-question {
+  width: 100%;
+  min-height: 56px;
+  padding: 14px 44px 14px 18px;
+  border: 1px solid #dce2d7;
+  border-radius: 12px;
+  background: #fdfefb;
+  color: inherit;
+  font-size: 16px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  position: relative;
+}
+/* A chevron shows whether a question is open. */
+.quiz-question::after {
+  content: '›';
+  position: absolute;
+  right: 18px;
+  top: 50%;
+  color: var(--green);
+  font-size: 22px;
+  transform: translateY(-50%);
+  transition: transform 150ms ease;
+}
+.quiz-question[aria-expanded='true'] {
+  border-color: var(--green);
+}
+.quiz-question[aria-expanded='true']::after {
+  transform: translateY(-50%) rotate(90deg);
+}
+.quiz-questions .quiz-answers {
+  margin: 10px 0 6px 16px;
+}
+.quiz-current {
+  display: block;
+  margin: 0 0 18px;
+  text-align: center;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 24px;
+  font-weight: 400;
+}
+.quiz-answer {
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 16px;
+  border: 1px solid #c8d2c3;
+  border-radius: 10px;
+  background: #fdfefb;
+  color: inherit;
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+}
+.quiz-answer:hover {
+  border-color: var(--green);
+  background: #eff4e9;
+}
+.quiz-back {
+  margin-top: 16px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .quiz-question::after {
+    transition: none;
+  }
+}
+
+.conflict-back,
+.connections-back,
+.value-screen-back,
+.compare-back {
+  margin-top: 24px;
+}
+.conflict-screen .introduction,
+.connections-screen .introduction,
+.value-screen .introduction,
+.compare-screen .introduction {
+  padding-top: 16px;
+}
+.conflict-status {
+  margin: 12px 0 0;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+}
+.conflict-status:empty {
+  display: none;
+}
+.conflict-form {
+  max-width: 560px;
+  margin: 20px auto 0;
+  padding: 24px;
+  border: 1px solid #dce2d7;
+  border-radius: 14px;
+  background: #fdfefb;
+}
+.conflict-form h2 {
+  margin: 0 0 18px;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 22px;
+  font-weight: 400;
+}
+.conflict-form .compass-save {
+  margin: 20px 0 0;
+}
+
+/* Connections between values: each kind has its own colour and line style, so they differ without colour too. */
+.connection--reinforces {
+  --connection-colour: #2e7a4e;
+  --connection-dash: none;
+  --connection-border: solid;
+}
+.connection--complements {
+  --connection-colour: #2d6697;
+  --connection-dash: 8 6;
+  --connection-border: dashed;
+}
+.connection--tension {
+  --connection-colour: #b0532b;
+  --connection-dash: 1 6;
+  --connection-border: dotted;
+}
+.icon-button {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid #cfd8cb;
+  border-radius: 50%;
+  background: #fdfefb;
+  color: var(--green);
+  cursor: pointer;
+}
+.icon-button:hover {
+  border-color: #78917c;
+  background: #f0f4eb;
+}
+.icon-button svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.value-card-item {
+  position: relative;
+  display: grid;
+}
+/* Room at the bottom of each card for its tools, which sit on top of it so the card stays one button. */
+.value-card-item .value-card {
+  padding-bottom: 58px;
+}
+.value-card-tools {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  gap: 8px;
+}
+.compass-detail__connections {
+  position: absolute;
+  top: 22px;
+  right: 22px;
+}
+.compass-detail h2 {
+  padding-right: 44px;
+}
+.connections-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 14px 28px;
+  max-width: 760px;
+  margin: 8px auto 0;
+  padding: 0;
+  list-style: none;
+}
+.connections-legend__item {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  align-content: start;
+  align-items: center;
+  column-gap: 10px;
+  max-width: 220px;
+  font-size: 13px;
+}
+.connections-legend__item span {
+  grid-column: 2;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.connection-sample {
+  width: 36px;
+  height: 8px;
+}
+.connection-sample line,
+.connections-lines line {
+  stroke: var(--connection-colour);
+  stroke-dasharray: var(--connection-dash);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+.connections-map {
+  position: relative;
+  max-width: 760px;
+  aspect-ratio: 4 / 3;
+  margin: 16px auto 0;
+}
+.connections-instructions {
+  margin-top: 24px;
+}
+.connections-lines {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.connections-centre {
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  top: 50%;
+  max-width: 200px;
+  margin: 0;
+  padding: 14px 24px;
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+  background: var(--green);
+  color: white;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 20px;
+  text-align: center;
+}
+.connections-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.connection-node {
+  position: absolute;
+  z-index: 1;
+  left: var(--node-x);
+  top: var(--node-y);
+  max-width: 170px;
+  padding: 9px 14px;
+  transform: translate(-50%, -50%);
+  border: 2px var(--connection-border) var(--connection-colour);
+  border-radius: 999px;
+  background: #fdfefb;
+  color: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+}
+.connection-node:hover {
+  background: #f0f4eb;
+}
+.connection-why {
+  position: absolute;
+  z-index: 2;
+  left: var(--question-x);
+  top: var(--question-y);
+  transform: translate(-50%, -50%);
+}
+.connection-why.is-open {
+  z-index: 3;
+}
+.connection-why__button {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 2px solid var(--connection-colour);
+  border-radius: 50%;
+  background: #fdfefb;
+  color: var(--connection-colour);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.connection-why__button[aria-expanded='true'] {
+  background: var(--connection-colour);
+  color: white;
+}
+.connection-why__answer {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  width: 240px;
+  margin: 0;
+  padding: 12px 14px;
+  transform: translateX(-50%);
+  border: 1px solid #dce2d7;
+  border-left: 4px solid var(--connection-colour);
+  border-radius: 10px;
+  background: white;
+  box-shadow: 0 6px 20px rgb(37 62 53 / 14%);
+  color: #253e35;
+  font-size: 13px;
+  line-height: 1.55;
+  text-align: left;
+}
+.connection-why--above .connection-why__answer {
+  top: auto;
+  bottom: calc(100% + 8px);
+}
+.connection-why__answer strong {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--connection-colour);
+}
+.connections-note {
+  max-width: 560px;
+  margin: 24px auto 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+  text-align: center;
+}
+/* On narrow screens the ring would crowd, so the connected values are listed under the centre value instead. */
+@media (max-width: 640px) {
+  .connections-map {
+    aspect-ratio: auto;
+  }
+  .connections-lines {
+    display: none;
+  }
+  .connections-centre {
+    position: static;
+    width: fit-content;
+    margin: 0 auto 18px;
+    transform: none;
+  }
+  .connections-list {
+    display: grid;
+    gap: 10px;
+  }
+  .connection {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 8px 12px;
+    padding: 2px 0 2px 14px;
+    border-left: 4px var(--connection-border) var(--connection-colour);
+  }
+  .connection-node,
+  .connection-why {
+    position: static;
+    transform: none;
+  }
+  .connection-node {
+    justify-self: start;
+    max-width: none;
+  }
+  .connection-why {
+    display: contents;
+  }
+  .connection-why__button {
+    width: 32px;
+    height: 32px;
+  }
+  .connection-why__answer {
+    position: static;
+    grid-column: 1 / -1;
+    width: auto;
+    transform: none;
+    box-shadow: none;
+  }
+}
+
+.value-screen .eyebrow,
+.compare-column .eyebrow {
+  text-transform: uppercase;
+}
+.value-screen__connections {
+  display: flex;
+  justify-content: center;
+  margin-top: 18px;
+}
+.value-panel .daily-actions {
+  margin-top: 0;
+}
+
+.icon-button[aria-pressed='true'] {
+  border-color: var(--green);
+  background: var(--green);
+  color: white;
+}
+.compare-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 16px;
+  width: min(1112px, calc(100% - 48px));
+  margin: 12px auto 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #eaf1e4;
+  font-size: 14px;
+}
+.compare-notice p {
+  margin: 0;
+  font-weight: 600;
+}
+.compare-screen {
+  max-width: 1112px;
+  margin: 0 auto;
+}
+.compare-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.compare-column .eyebrow {
+  margin: 0 0 6px;
+}
+.compare-column h2 {
+  margin: 0;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 26px;
+  font-weight: 400;
+}
+.compare-column__description {
+  min-height: 3.4em;
+  margin: 6px 0 12px;
+  color: var(--muted);
+  line-height: 1.7;
+}
+.compare-column .compass-detail {
+  max-width: none;
+  margin: 0;
+}
+.compare-screen > .compass-save {
+  max-width: none;
+  margin-top: 16px;
+}
+/* Two columns leave little room on a phone, so each panel is tighter there. */
+@media (max-width: 640px) {
+  .compare-columns {
+    gap: 8px;
+  }
+  .compare-column .compass-detail {
+    padding: 12px 10px;
+  }
+  .compare-column .daily-actions {
+    padding: 10px 8px;
+  }
+  .compare-column h2 {
+    font-size: 21px;
+  }
+  .compare-column .compass-detail {
+    font-size: 14px;
+  }
+  .compare-column .compass-detail p {
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .compare-column .done-toggle {
+    width: 26px;
+    height: 26px;
+  }
+  .compare-column .daily-actions__suggestions li {
+    gap: 6px;
+  }
+  .compare-column .add-form__row,
+  .compare-column .principle {
+    flex-wrap: wrap;
+  }
+  .compare-column .principle__text {
+    flex: 1 1 100%;
+  }
+}
+/* Why a card matched a search, such as an action that mentions it. */
+.value-card__match {
+  display: -webkit-box;
+  grid-column: 1 / -1;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #eef3e8;
+  color: var(--green);
+  font-size: 12px;
+  line-height: 1.5;
+}
+/* Careers linked to the values on My values, shown while no value is open. */
+.career-suggestions {
+  max-width: 560px;
+  margin: 10px auto 16px;
+}
+.career-suggestions h2 {
+  margin: 0 0 6px;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 24px;
+  font-weight: 400;
+}
+.career-suggestions__intro,
+.career-suggestions__note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.career-list {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0 10px;
+  padding: 0;
+  list-style: none;
+}
+.career {
+  padding: 14px 18px;
+  border: 1px solid #dce2d7;
+  border-radius: 12px;
+  background: #fdfefb;
+}
+.career h3 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+.career__field {
+  margin: 0 0 4px;
+  color: var(--green);
+  font-size: 11px;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+}
+.career__description {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.career__shared {
+  display: inline-block;
+  margin: 0;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #eef3e8;
+  color: var(--green);
+  font-size: 12px;
+  font-weight: 600;
+}
+.career-suggestions__note {
+  margin-top: 10px;
+  font-size: 12px;
+}
+
+.profile-email {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.profile-status {
+  margin: 0 0 8px;
+  color: var(--green);
+  font-size: 14px;
+}
+.profile-status:empty {
+  margin: 0;
+}
+/* Friends: asking, answering, and comparing values side by side. */
+.friends-page {
+  max-width: 760px;
+  margin: 0 auto;
+}
+.friends-back {
+  margin-top: 24px;
+}
+.friends-page .introduction {
+  padding-top: 16px;
+}
+.friend-form {
+  max-width: 560px;
+  margin: 0 auto;
+}
+.friend-form label {
+  display: block;
+  margin-bottom: 10px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.friend-form input {
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  padding: 12px 16px;
+  border: 1px solid #aab7a7;
+  border-radius: 10px;
+  background: #fdfefb;
+  color: inherit;
+}
+.friends-status,
+.friends-error {
+  max-width: 560px;
+  margin: 12px auto 0;
+  font-size: 14px;
+}
+.friends-status {
+  color: var(--green);
+}
+.friends-error {
+  color: #7a3527;
+}
+.friends-error p {
+  margin: 0;
+}
+.friends-section {
+  max-width: 560px;
+  margin: 28px auto 0;
+}
+.friends-section h2 {
+  margin: 0 0 12px;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 22px;
+  font-weight: 400;
+}
+.friends-section ul {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.friend,
+.friend-request {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 14px 18px;
+  border: 1px solid #dce2d7;
+  border-radius: 12px;
+  background: #fdfefb;
+}
+.person__name,
+.person__email {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.person__name {
+  font-weight: 600;
+}
+.person__email {
+  color: var(--muted);
+  font-size: 13px;
+}
+.friend__actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.friends-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+/* A count on a button, such as friend requests waiting for an answer. */
+.notification-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: #b0532b;
+  color: white;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  vertical-align: 1px;
+}
+/* A friend's compass beside one's own, switched together by area of life. */
+.friend-compare {
+  max-width: 1112px;
+  margin: 0 auto;
+}
+.friend-compare-back {
+  margin-top: 24px;
+}
+.friend-compare .introduction {
+  padding-top: 16px;
+}
+.friend-compare__compasses {
+  display: grid;
+  gap: 24px;
+  margin-top: 16px;
+}
+@media (min-width: 760px) {
+  .friend-compare__compasses {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.friend-compare__side h2,
+.friend-compare__detail h2 {
+  justify-content: center;
+  margin: 0 0 8px;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-size: 24px;
+  font-weight: 400;
+}
+/* Only the values both hold can be chosen; the others are quieter, so the choices stand out. */
+.friend-compare .compass-value--label {
+  border-style: dashed;
+  background: transparent;
+  color: var(--muted);
+}
+.friend-compare__empty {
+  color: var(--muted);
+  text-align: center;
+}
+.friend-compare__shared {
+  margin: 20px auto 0;
+  font-weight: 600;
+  text-align: center;
+}
+.friend-compare__detail {
+  max-width: 860px;
+  margin: 20px auto 0;
+  padding: 24px;
+  border: 1px solid #dce2d7;
+  border-radius: 14px;
+  background: #fdfefb;
+}
+.friend-compare__description {
+  margin: 0 0 16px;
+  color: var(--muted);
+  text-align: center;
+}
+.friend-compare__detail table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.friend-compare__detail th,
+.friend-compare__detail td {
+  padding: 8px 10px;
+  border-bottom: 1px solid #e6ebe2;
+  text-align: left;
+}
+.friend-compare__detail thead th {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.friend-compare__detail tr[aria-current='true'] {
+  background: #eaf1e4;
+  font-weight: 600;
+}
+/* What two friends wrote about a value, part by part, side by side. */
+.friend-compare__notes h3 {
+  margin: 28px 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.note-pair h4 {
+  margin: 18px 0 8px;
+  font-size: 14px;
+}
+.note-pair__sides {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.note-side {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f3f6ef;
+}
+.note-side__who {
+  margin: 0 0 4px;
+  color: var(--green);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+}
+.note-side__text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.note-side__text.is-empty {
+  color: var(--muted);
+  font-style: italic;
+}
+.note-side__principles {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 14px;
+  line-height: 1.6;
 }

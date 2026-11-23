@@ -1,6 +1,28 @@
+# Dependencies
 node_modules/
+
+# Build and test output
 dist/
-.DS_Store
-*.local
 coverage/
+test-results/
+playwright-report/
+# Approved screenshots for the visual tests, kept on each machine (see Tests in the README)
+tests/visual/__screenshots__/
+
+# Local databases, including their WAL files and any kept outside data/ with LIFE_COMPASS_DB
 data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+
+# Environment files hold secrets; Vite's *.local files hold personal settings
+.env
+.env.*
+!.env.example
+*.local
+
+# Logs
+*.log
+
+# macOS folder metadata
+.DS_Store

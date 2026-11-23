@@ -1,30 +1,31 @@
 // @vitest-environment happy-dom
-import { expect, test } from 'vitest';
-import { getCompassLayout, pointOnCircle } from '../../src/features/compass/compass.layout';
+import { expect, test, vi } from 'vitest';
 import {
   createValueNotes,
-  DEFAULT_NOTE,
-  MAX_RATING,
   MAX_NOTE_LENGTH,
   NOTES_STORAGE_KEY,
   type NoteField,
 } from '../../src/features/values/values.notes';
-import { values } from '../../src/features/values/values.data';
+import { DONE_ACTIONS_STORAGE_KEY } from '../../src/shared/compass-data';
 import type { KeyValueStorage } from '../../src/shared/storage';
-import { $, $$, press, required, text, type } from '../support/dom';
-import { noteField as field, noteSaveButton, rate, ratingHandle, ratingOf, SIX_VALUES } from '../support/app';
-import { mountCompass, mountNotesForm, value } from '../support/compass';
+import { $, $$, press, selectedTab, tabNamed, text, type } from '../support/dom';
+import { dailyActions } from '../../src/features/values/daily-actions';
+import { averageOf, noteField as field, noteSaveButton } from '../support/app';
+import { mountMyValues, mountNotesForm, value } from '../support/compass';
+import { TODAY, useFixedToday } from '../support/clock';
 import { useFakeLayout } from '../support/fake-layout';
-import { blockedStorage, memoryStorage, savedNotes } from '../support/storage';
+import { note } from '../support/fixtures';
+import { blockedStorage, memoryStorage, readJson, savedNotes } from '../support/storage';
 
 const layout = useFakeLayout();
+useFixedToday();
 /** Presses the compass Save button and returns what was written to storage. */
 function pressSave(root: ParentNode, storage: KeyValueStorage) {
   noteSaveButton(root).click();
   return savedNotes(storage);
 }
 const labelFor = (root: ParentNode, name: NoteField) => text(root, `label[for="value-note-${name}"]`);
-const status = (root: ParentNode) => $(root, '.compass-save [role="status"]');
+const status = (root: ParentNode) => $(root, '.notes-save [role="status"]');
 const SAVED = 'Saved on this device. You can change these later.';
 const UNAVAILABLE = 'Storage unavailable. Your notes will last for this visit only.';
 
@@ -36,7 +37,7 @@ test("the notes form shows each value's notes and keeps edits when switching val
 
   form.show(value('love'));
   expect(form.element.hidden).toBe(false);
-  expect(form.element.querySelector('[role="slider"]'), 'ratings are set on the compass, not here').toBe(null);
+  expect(form.element.querySelector('[role="slider"]'), 'ratings are set by checking in, not here').toBe(null);
   expect(labelFor(form.element, 'definition')).toBe('What Love means to me');
   expect(labelFor(form.element, 'reflection')).toBe('My reflection');
   for (const name of ['definition', 'reflection'] as const) {
@@ -50,13 +51,11 @@ test("the notes form shows each value's notes and keeps edits when switching val
     'no Save inside a value',
   ).not.toContain('Save');
 
-  notes.edit('love', { ...DEFAULT_NOTE, rating: 4 });
+  notes.edit('love', note({ reflection: 'Sunday calls.' }));
   type(field(form.element, 'definition'), 'Choosing care.');
-  expect(notes.get('love'), 'typing keeps the rating').toStrictEqual({
-    ...DEFAULT_NOTE,
-    definition: 'Choosing care.',
-    rating: 4,
-  });
+  expect(notes.get('love'), 'typing keeps the other fields').toStrictEqual(
+    note({ definition: 'Choosing care.', reflection: 'Sunday calls.' }),
+  );
   expect(onEdit).toHaveBeenCalledTimes(1);
   expect(storage.getItem(NOTES_STORAGE_KEY), 'editing alone saves nothing').toBe(null);
 
@@ -79,9 +78,40 @@ test("the notes form shows each value's notes and keeps edits when switching val
   expect(notes.get('trust').definition).toBe('');
 });
 
+test("every reflection question of the value has its own answer, saved with the value's notes", () => {
+  const storage = memoryStorage();
+  const { root, button } = mountMyValues(['love', 'trust'], storage);
+  const questions = () => $$(root, '.reflection-questions label').map((label) => label.textContent);
+  const answer = (question: string) => $<HTMLTextAreaElement>(root, `#reflection-answer-${question}`);
+  button('Love').click();
+  expect(text(root, '#reflection-questions-title')).toBe('Questions to reflect on');
+  expect(questions(), 'all of them, in order').toStrictEqual(value('love').reflectionQuestions.map((q) => q.text));
+  expect(answer('love-reflection-01').maxLength).toBe(MAX_NOTE_LENGTH);
+
+  type(field(root, 'definition'), 'Care in action');
+  type(answer('love-reflection-02'), 'Asking what helps');
+  expect(status(root).textContent).toBe('Unsaved changes to Love.');
+  button('Trust').click();
+  expect(questions()).toStrictEqual(value('trust').reflectionQuestions.map((q) => q.text));
+  expect(answer('trust-reflection-02').value, "Trust's questions start unanswered").toBe('');
+  type(answer('trust-reflection-01'), 'After a broken promise');
+  button('Love').click();
+  expect(answer('love-reflection-02').value, 'unsaved answers survive switching values').toBe('Asking what helps');
+
+  expect(pressSave(root, storage)).toStrictEqual({
+    love: note({ definition: 'Care in action', answers: { 'love-reflection-02': 'Asking what helps' } }),
+    trust: note({ answers: { 'trust-reflection-01': 'After a broken promise' } }),
+  });
+  const reopened = mountMyValues(['love'], storage);
+  reopened.button('Love').click();
+  expect($<HTMLTextAreaElement>(reopened.root, '#reflection-answer-love-reflection-02').value).toBe(
+    'Asking what helps',
+  );
+});
+
 test('one Save outside the values saves every change and says what is unsaved', () => {
   const storage = memoryStorage();
-  const { root, button, form } = mountCompass(['love', 'trust', 'honesty'], storage);
+  const { root, button, form } = mountMyValues(['love', 'trust', 'honesty'], storage);
   const saveBar = $(root, '.compass-save');
   expect(form.contains(saveBar) || $(root, '.compass-detail').contains(saveBar), 'Save is outside each value').toBe(
     false,
@@ -89,7 +119,8 @@ test('one Save outside the values saves every change and says what is unsaved', 
   expect(noteSaveButton(root).textContent).toBe('Save');
   expect(status(root).textContent).toBe('');
 
-  rate(root, 'Trust', 5);
+  button('Trust').click();
+  type(field(root, 'reflection'), 'Keeping promises');
   button('Love').click();
   type(field(root, 'definition'), 'Care in action');
   expect(status(root).textContent, 'values listed in compass order').toBe('Unsaved changes to Love and Trust.');
@@ -99,13 +130,15 @@ test('one Save outside the values saves every change and says what is unsaved', 
   expect(storage.getItem(NOTES_STORAGE_KEY)).toBe(null);
 
   expect(pressSave(root, storage)).toStrictEqual({
-    love: { ...DEFAULT_NOTE, definition: 'Care in action' },
-    trust: { ...DEFAULT_NOTE, rating: 5 },
-    honesty: { ...DEFAULT_NOTE, reflection: 'Say it kindly' },
+    love: note({ definition: 'Care in action' }),
+    trust: note({ reflection: 'Keeping promises' }),
+    honesty: note({ reflection: 'Say it kindly' }),
   });
   expect(status(root).textContent).toBe(SAVED);
+  button('Honesty').click();
+  expect(status(root).textContent, 'choosing the same value again keeps the saved message').toBe(SAVED);
   button('Love').click();
-  expect(status(root).textContent, 'the saved message stays while nothing changes').toBe(SAVED);
+  expect(status(root).textContent, 'another value was not what was just saved').toBe('');
 
   type(field(root, 'definition'), 'Care, daily');
   expect(status(root).textContent).toBe('Unsaved changes to Love.');
@@ -113,11 +146,17 @@ test('one Save outside the values saves every change and says what is unsaved', 
   expect(status(root).textContent, 'back to the saved text').toBe('');
   noteSaveButton(root).click();
   expect(status(root).textContent, 'saving with no changes still confirms').toBe(SAVED);
+
+  type(field(root, 'definition'), 'Care, always');
+  button('Trust').click();
+  expect(status(root).textContent, 'unsaved changes are still named with another value open').toBe(
+    'Unsaved changes to Love.',
+  );
 });
 
 test('the Save status is announced once per change and explains storage problems', () => {
   const storage = memoryStorage();
-  const { root, button } = mountCompass(['love'], storage);
+  const { root, button } = mountMyValues(['love'], storage);
   button('Love').click();
   type(field(root, 'definition'), 'C');
   const announcement = status(root).firstChild;
@@ -129,14 +168,14 @@ test('the Save status is announced once per change and explains storage problems
   expect(status(root).textContent).toBe(UNAVAILABLE);
   expect(field(root, 'definition').value, 'notes stay available for this visit').toBe('Care');
   expect(
-    mountCompass([], blockedStorage()).root.querySelector('.compass-save [role="status"]')?.textContent,
+    mountMyValues([], blockedStorage()).root.querySelector('.compass-save [role="status"]')?.textContent,
     'warned before editing',
   ).toBe(UNAVAILABLE);
 });
 
 test('choosing a compass value opens its definition and reflection', () => {
   const storage = memoryStorage();
-  const { root, button, detail, pressed, form } = mountCompass(['love', 'trust', 'honesty'], storage);
+  const { root, button, detail, pressed, form } = mountMyValues(['love', 'trust', 'honesty'], storage);
   expect(detail()).toStrictEqual([
     'What guides you?',
     'Tap or click a value on your compass to explore its meaning and describe it in your own words.',
@@ -150,11 +189,10 @@ test('choosing a compass value opens its definition and reflection', () => {
   expect($$(root, '.compass-spoke.is-active').length).toBe(1);
   expect(form.hidden).toBe(false);
   expect(labelFor(root, 'definition')).toBe('What Love means to me');
-  rate(root, 'Love', 4);
   type(field(root, 'definition'), 'Care in action');
   type(field(root, 'reflection'), 'More patience at home');
   expect(pressSave(root, storage)).toStrictEqual({
-    love: { definition: 'Care in action', reflection: 'More patience at home', rating: 4, actions: [] },
+    love: note({ definition: 'Care in action', reflection: 'More patience at home' }),
   });
 
   button('Trust').click();
@@ -163,15 +201,14 @@ test('choosing a compass value opens its definition and reflection', () => {
   button('Love').click();
   expect(field(root, 'definition').value).toBe('Care in action');
   expect(field(root, 'reflection').value).toBe('More patience at home');
-  expect(ratingOf(root, 'Love')).toBe(4);
 });
 
 test('arrow, Home, and End keys move between values and their notes', () => {
   const storage = memoryStorage();
   const seed = createValueNotes(storage);
-  seed.edit('honesty', { ...DEFAULT_NOTE, reflection: 'Say the hard thing kindly' });
+  seed.edit('honesty', note({ reflection: 'Say the hard thing kindly' }));
   seed.save();
-  const { root, button, pressed } = mountCompass(['love', 'trust', 'honesty'], storage);
+  const { root, button, pressed } = mountMyValues(['love', 'trust', 'honesty'], storage);
   const [love, trust, honesty] = [button('Love'), button('Trust'), button('Honesty')];
   const moves: [from: HTMLElement, key: string, to: HTMLElement][] = [
     [love, 'ArrowRight', trust],
@@ -195,7 +232,7 @@ test('arrow, Home, and End keys move between values and their notes', () => {
 });
 
 test('resizing redraws the compass but keeps the open value, its notes, and focus', () => {
-  const { compass, root, button, pressed } = mountCompass(['love', 'trust']);
+  const { screen, root, button, pressed } = mountMyValues(['love', 'trust']);
   button('Trust').click();
   type(field(root, 'definition'), 'Reliability');
   const before = button('Trust');
@@ -209,199 +246,66 @@ test('resizing redraws the compass but keeps the open value, its notes, and focu
   expect(pressed()).toStrictEqual(['Trust']);
   expect(field(root, 'definition').value).toBe('Reliability');
 
-  ratingHandle(root, 'Trust').focus();
-  layout.resize(620);
-  expect(document.activeElement, 'focus follows the redrawn rating badge').toBe(ratingHandle(root, 'Trust'));
-
   field(root, 'definition').focus();
   layout.resize(580);
   expect(document.activeElement, 'typing focus is not stolen').toBe(field(root, 'definition'));
 
-  compass.element.hidden = true;
+  screen.element.hidden = true;
   const hiddenButton = button('Trust');
   layout.resize(560);
   expect(button('Trust'), 'hidden compass does not redraw').toBe(hiddenButton);
 });
 
 test('a compass that is hidden or not laid out yet waits to draw until it can', () => {
-  const { compass, button, findButton, form } = mountCompass(['love']);
-  compass.element.hidden = true;
-  compass.render([value('love'), value('trust')]);
+  const { screen, button, findButton, form } = mountMyValues(['love']);
+  screen.element.hidden = true;
+  screen.render([value('love'), value('trust')]);
   expect(findButton('Trust'), 'hidden compass is not drawn').toBe(undefined);
 
-  compass.element.hidden = false;
+  screen.element.hidden = false;
   layout.width = 0;
-  compass.render([value('love'), value('trust')]);
+  screen.render([value('love'), value('trust')]);
   expect(findButton('Trust'), 'not laid out yet').toBe(undefined);
   layout.resize(640);
   button('Trust').click();
   expect(form.hidden).toBe(false);
 });
 
-test('the compass draws a ring for each rating level and a tick at each level on every axis', () => {
-  const { root } = mountCompass(['love', 'trust']);
-  const { center, circleRadius, positions } = getCompassLayout(2, layout.width);
-  const circles = $$(root, '.compass-ring, .compass-level, .compass-hub').map((circle) => ({
-    className: circle.getAttribute('class'),
-    cx: Number(circle.getAttribute('cx')),
-    cy: Number(circle.getAttribute('cy')),
-    r: Number(circle.getAttribute('r')),
-  }));
-  // The drawing is hidden from screen readers; the rating badges, which are sliders, are not.
-  expect($(root, '.compass-ring').closest('[aria-hidden="true"]')).not.toBe(null);
-  for (const handle of $$(root, '.compass-rating-handle')) expect(handle.closest('[aria-hidden="true"]')).toBe(null);
-  const ring = (className: string, r: number) => ({ className, cx: center.x, cy: center.y, r });
-  expect(circles).toStrictEqual([
-    ring('compass-ring', circleRadius),
-    ...[1, 2, 3, 4].map((level) => ring('compass-level', (circleRadius * level) / MAX_RATING)),
-    ring('compass-hub', 12),
-  ]);
-
-  const ticks = $$(root, '.compass-tick').map((tick) => {
-    const [x1, y1, x2, y2] = ['x1', 'y1', 'x2', 'y2'].map((name) => Number(tick.getAttribute(name)));
-    return { middle: { x: (x1! + x2!) / 2, y: (y1! + y2!) / 2 }, direction: Math.atan2(y2! - y1!, x2! - x1!) };
-  });
-  expect(ticks).toHaveLength(positions.length * MAX_RATING);
-  positions.forEach(({ angle }, axis) =>
-    [1, 2, 3, 4, 5].forEach((level, index) => {
-      const tick = ticks[axis * MAX_RATING + index]!;
-      const expected = pointOnCircle(center, (circleRadius * level) / MAX_RATING, angle);
-      expect(tick.middle.x, `axis ${axis} level ${level}`).toBeCloseTo(expected.x);
-      expect(tick.middle.y, `axis ${axis} level ${level}`).toBeCloseTo(expected.y);
-      // Each tick crosses its axis at a right angle.
-      expect(Math.abs(Math.cos(tick.direction - (angle * Math.PI) / 180))).toBeCloseTo(0);
-    }),
-  );
-});
-
-/** A six-value compass with helpers to check where each value's rating is drawn. */
-function mountRatedCompass(storage: KeyValueStorage = memoryStorage()) {
-  const ids = SIX_VALUES.map(
-    (name) =>
-      required(
-        values.find((item) => item.name === name),
-        name,
-      ).id,
-  );
-  const compass = mountCompass(ids, storage);
-  const geometry = getCompassLayout(ids.length, layout.width);
-  const { root } = compass;
-  const corner = (index: number) => {
-    const corners = required($(root, '.compass-rating-area').getAttribute('points'), 'points').split(' ');
-    const [x, y] = corners[index]!.split(',').map(Number);
-    return { x, y };
-  };
-  const badge = (index: number) => {
-    const handle = $$(root, '.compass-rating-handle')[index]!;
-    const match = required(/translate\(([-\d.]+) ([-\d.]+)\)/.exec(handle.getAttribute('transform') ?? ''), 'position');
-    return { x: Number(match[1]), y: Number(match[2]) };
-  };
-  /** The point `rating` levels out along the value's axis. */
-  const levelPoint = (index: number, rating: number) =>
-    pointOnCircle(geometry.center, (geometry.circleRadius * rating) / MAX_RATING, geometry.positions[index]!.angle);
-  const expectAtRating = (index: number, rating: number) => {
-    const expected = levelPoint(index, rating);
-    for (const actual of [corner(index), badge(index)]) {
-      expect(actual.x).toBeCloseTo(expected.x);
-      expect(actual.y).toBeCloseTo(expected.y);
-    }
-  };
-  const score = (name: string) => ratingHandle(root, name).textContent;
-  return { ...compass, ids, geometry, levelPoint, expectAtRating, score };
-}
-
-test('each value has a rating badge starting at 3 that works as a 1 to 5 slider from the keyboard', () => {
-  const storage = memoryStorage();
-  const { root, notes, ids, expectAtRating, score } = mountRatedCompass(storage);
-  for (const [index, name] of SIX_VALUES.entries()) {
-    const handle = ratingHandle(root, name);
-    const attributes = ['role', 'tabindex', 'aria-valuemin', 'aria-valuemax', 'aria-valuenow', 'aria-valuetext'];
-    expect(attributes.map((attribute) => handle.getAttribute(attribute))).toStrictEqual([
-      'slider',
-      '0',
-      '1',
-      '5',
-      '3',
-      '3 out of 5',
-    ]);
-    expect(score(name)).toBe('3');
-    expectAtRating(index, 3);
-  }
-  expect(status(root).textContent, 'the default is not a change').toBe('');
-
-  const trust = ratingHandle(root, 'Trust');
-  const steps: [key: string, rating: number][] = [
-    ['ArrowUp', 4],
-    ['ArrowRight', 5],
-    ['ArrowUp', 5],
-    ['Home', 1],
-    ['ArrowLeft', 1],
-    ['ArrowRight', 2],
-    ['ArrowDown', 1],
-    ['End', 5],
-  ];
-  for (const [key, rating] of steps) {
-    const keydown = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
-    trust.dispatchEvent(keydown);
-    expect(keydown.defaultPrevented, `${key} changes the rating instead of scrolling the page`).toBe(true);
-    expect(notes.get('trust').rating, key).toBe(rating);
-    expect(trust.getAttribute('aria-valuetext'), key).toBe(`${rating} out of 5`);
-    expect(score('Trust'), key).toBe(String(rating));
-    expectAtRating(1, rating);
-  }
-  expectAtRating(0, 3);
-  expect(status(root).textContent).toBe('Unsaved changes to Trust.');
-  const other = new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true });
-  trust.dispatchEvent(other);
-  expect(other.defaultPrevented, 'other keys are left alone').toBe(false);
-  rate(root, 'Trust', 3);
-  expect(status(root).textContent, 'back to the saved rating').toBe('');
-
-  rate(root, 'Courage', 5);
-  noteSaveButton(root).click();
-  expect(savedNotes(storage).courage?.rating).toBe(5);
-  document.body.replaceChildren();
-  const reloaded = mountCompass(ids, storage);
-  expect(ratingOf(reloaded.root, 'Courage'), 'saved ratings are drawn after a reload').toBe(5);
-});
-
-test("clicking the graph along a value's axis sets that value's rating", () => {
-  const { root, notes, ids, geometry, levelPoint, expectAtRating } = mountRatedCompass();
-  const clickAt = ({ x, y }: { x: number; y: number }) =>
-    $(root, '.compass-ring').dispatchEvent(new MouseEvent('click', { clientX: x, clientY: y, bubbles: true }));
-  for (const [index, name] of SIX_VALUES.entries()) {
-    for (const rating of [1, 2, 3, 4, 5]) {
-      clickAt(levelPoint(index, rating));
-      expect(ratingOf(root, name), `${name} at level ${rating}`).toBe(rating);
-      expectAtRating(index, rating);
-    }
-  }
-  expect(status(root).textContent).toBe(`Unsaved changes to ${new Intl.ListFormat('en').format(SIX_VALUES)}.`);
-
-  const ratings = () => ids.map((id) => notes.get(id).rating);
-  const before = ratings();
-  clickAt(geometry.center);
-  clickAt({ x: geometry.center.x, y: geometry.center.y - geometry.circleRadius * 1.5 });
-  expect(ratings(), 'clicks on the hub or outside the circle change nothing').toStrictEqual(before);
-});
-
 test('re-rendering keeps the open value only while it is still on the compass', () => {
-  const { compass, button, detail, pressed, form } = mountCompass(['love', 'trust']);
+  const { screen, button, detail, pressed, form } = mountMyValues(['love', 'trust']);
   button('Trust').click();
-  compass.render([value('love'), value('trust'), value('honesty')]);
+  screen.render([value('love'), value('trust'), value('honesty')]);
   expect(pressed()).toStrictEqual(['Trust']);
   expect(form.hidden).toBe(false);
-  compass.render([value('love')]);
+  screen.render([value('love')]);
   expect(pressed()).toStrictEqual([]);
   expect(detail()[0]).toBe('What guides you?');
   expect(form.hidden).toBe(true);
 });
 
-test('explore and start-again controls close the confirmation and hide notes after reset', () => {
-  const { root, calls, button, detail, form } = mountCompass(['love']);
+test("an open value's magnifying glass explores its connections, closing the Start again confirmation", () => {
+  const { root, calls, button } = mountMyValues(['love', 'trust']);
+  const magnifiers = () => $$(root, '.compass-detail .connections-button');
+  expect(magnifiers(), 'only once a value is open').toStrictEqual([]);
+  button('Love').click();
+  button('Trust').click();
+  expect(
+    magnifiers().map((magnifier) => magnifier.getAttribute('aria-label')),
+    'one, for the open value',
+  ).toStrictEqual(['Explore how Trust connects with other values']);
+  $(root, '.restart-button').click();
+  magnifiers()[0]?.click();
+  expect(calls.connections).toStrictEqual(['trust']);
+  expect($(root, '#restart-confirmation').hidden).toBe(true);
+});
+
+test('check-in, values conflict, explore, and start-again controls close the confirmation and hide notes after reset', () => {
+  const { root, calls, button, detail, form } = mountMyValues(['love']);
   const restart = $<HTMLButtonElement>(root, '.restart-button');
   const confirmation = $(root, '#restart-confirmation');
-  expect(confirmation.textContent ?? '').toMatch(/ratings, definitions, reflections, and small actions/);
+  expect(confirmation.textContent ?? '').toMatch(
+    /check-ins, the actions you did, definitions, reflections, principles, answers to questions, and values conflicts/,
+  );
 
   restart.click();
   expect(confirmation.hidden).toBe(false);
@@ -422,6 +326,19 @@ test('explore and start-again controls close the confirmation and hide notes aft
   $(root, '.explore-button').click();
   expect(calls.explore).toBe(1);
   expect(confirmation.hidden).toBe(true);
+  restart.click();
+  $(root, '.check-in-button').click();
+  expect(calls.checkIn).toBe(1);
+  expect(confirmation.hidden).toBe(true);
+  restart.click();
+  const conflict = $(root, '.conflict-button');
+  expect([conflict.textContent, conflict.previousElementSibling], 'right after Check in').toStrictEqual([
+    'Values conflict',
+    $(root, '.check-in-button'),
+  ]);
+  conflict.click();
+  expect(calls.conflict).toBe(1);
+  expect(confirmation.hidden).toBe(true);
 
   button('Love').click();
   restart.click();
@@ -429,4 +346,160 @@ test('explore and start-again controls close the confirmation and hide notes aft
   expect(calls.reset).toBe(1);
   expect(form.hidden).toBe(true);
   expect(detail()[0]).toBe('What guides you?');
+});
+
+test("My values shows each value's average rating in an area, to one decimal, and it cannot be changed there", () => {
+  const storage = memoryStorage();
+  const { root, checkIns, screen } = mountMyValues(['love', 'trust', 'honesty'], storage);
+  expect(selectedTab(root), 'General first').toBe('General');
+  expect(averageOf(root, 'Love'), 'before any check-in').toBe('–');
+  expect($(root, '.compass-rating-handle').getAttribute('aria-label')).toBe('Love: not rated yet');
+
+  for (const [day, love, trust] of [
+    ['2026-11-19', 5, 2],
+    ['2026-11-20', 4, 3],
+  ] as const) {
+    checkIns.edit(day, 'general', { love, trust });
+    checkIns.save();
+  }
+  checkIns.edit('2026-11-20', 'health', { love: 1 });
+  checkIns.save();
+  checkIns.edit('2026-11-21', 'general', { love: 1 });
+  screen.render([value('love'), value('trust'), value('honesty')]);
+  expect(averageOf(root, 'Love'), 'unsaved check-ins do not count').toBe('4.5');
+  expect(averageOf(root, 'Trust')).toBe('2.5');
+  expect(averageOf(root, 'Honesty'), 'a value never rated').toBe('–');
+  const love = $(root, '.compass-rating-handle');
+  expect([love.getAttribute('role'), love.getAttribute('aria-label')]).toStrictEqual(['img', 'Love: 4.5 out of 5']);
+  expect(love.hasAttribute('tabindex'), 'not focusable').toBe(false);
+  expect(root.querySelector('[role="slider"]')).toBe(null);
+
+  press(love, 'ArrowUp');
+  $(root, '.compass-ring').dispatchEvent(new MouseEvent('click', { clientX: 320, clientY: 100, bubbles: true }));
+  expect(averageOf(root, 'Love'), 'keys and clicks change nothing').toBe('4.5');
+  expect(checkIns.unsaved()).toStrictEqual([['2026-11-21', ['general']]]);
+  expect($(root, '.compass-svg').classList.contains('compass-svg--readonly')).toBe(true);
+
+  const panel = $(root, '[role="tabpanel"]');
+  expect(panel.contains(love), 'the tabs switch the compass').toBe(true);
+  tabNamed(root, 'Health').click();
+  expect([averageOf(root, 'Love'), averageOf(root, 'Trust')]).toStrictEqual(['1.0', '–']);
+  expect(panel.getAttribute('aria-labelledby')).toBe(tabNamed(root, 'Health').id);
+  tabNamed(root, 'Work').click();
+  expect(averageOf(root, 'Love'), 'an area never checked in').toBe('–');
+  screen.render([value('love'), value('trust'), value('honesty')]);
+  expect(selectedTab(root), 'the area stays while coming and going').toBe('Work');
+});
+
+/** Today's suggestions and actions in the open value's panel. */
+function todayActions(root: ParentNode) {
+  return {
+    suggestions: () => $$(root, '.daily-actions__suggestions li > span').map((item) => item.textContent),
+    toggle: (index: number) => $$<HTMLButtonElement>(root, '.done-toggle')[index]!,
+    done: () => $$(root, '.done-today li > span').map((item) => item.textContent),
+    remove: (action: string) => $(root, `.done-today button[aria-label="Remove: ${action}"]`).click(),
+    add: (action: string) => {
+      type($<HTMLInputElement>(root, '#done-action-new'), action);
+      $(root, '.daily-actions .add-form button').click();
+    },
+    count: () => text(root, '.daily-actions .list-count'),
+  };
+}
+
+test("an open value suggests three of its actions for today, above See evolution, by the device's date", () => {
+  const { root, button, screen } = mountMyValues(['love', 'trust']);
+  const section = $(root, '.daily-actions');
+  const { suggestions } = todayActions(root);
+  expect(section.hidden, 'no value open yet').toBe(true);
+
+  button('Love').click();
+  expect(section.hidden).toBe(false);
+  expect(text(section, 'h3')).toBe('Actions that support this value that you can do today:');
+  expect(section.getAttribute('aria-labelledby')).toBe($(section, 'h3').id);
+  expect(suggestions()).toStrictEqual(dailyActions(value('love'), TODAY));
+  expect(suggestions()).toHaveLength(3);
+  expect(
+    section.compareDocumentPosition($(root, '.evolution-button')) & Node.DOCUMENT_POSITION_FOLLOWING,
+    'above See evolution',
+  ).toBeTruthy();
+  button('Trust').click();
+  expect(suggestions()).toStrictEqual(dailyActions(value('trust'), TODAY));
+
+  document.body.replaceChildren();
+  const again = mountMyValues(['love', 'trust']);
+  again.button('Love').click();
+  expect(todayActions(again.root).suggestions(), 'the same all day, signed in or not').toStrictEqual(
+    dailyActions(value('love'), TODAY),
+  );
+  vi.setSystemTime(new Date(2026, 10, 22, 9));
+  again.button('Trust').click();
+  again.button('Love').click();
+  const tomorrow = todayActions(again.root).suggestions();
+  expect(tomorrow, "tomorrow's choice").toStrictEqual(dailyActions(value('love'), '2026-11-22'));
+  expect(tomorrow).not.toStrictEqual(dailyActions(value('love'), TODAY));
+
+  again.screen.render([value('trust')]);
+  expect($(again.root, '.daily-actions').hidden, 'hidden once the open value leaves the compass').toBe(true);
+  expect(screen.element.isConnected).toBe(false);
+});
+
+test('a checkmark or the form records what was done today, up to 5, saved at once; Remove takes one off', () => {
+  const storage = memoryStorage();
+  const saveToAccount = vi.fn(() => Promise.resolve(true));
+  const { root, button, doneActions } = mountMyValues(['love', 'trust'], storage, { saveToAccount });
+  const { suggestions, toggle, done, remove, add, count } = todayActions(root);
+  button('Love').click();
+  const [first, second, third] = suggestions() as [string, string, string];
+  expect([toggle(0).getAttribute('aria-pressed'), toggle(0).getAttribute('aria-label')]).toStrictEqual([
+    'false',
+    `Done today: ${first}`,
+  ]);
+  expect([text(root, '.daily-actions h4'), done(), count()]).toStrictEqual([
+    'What you did today',
+    [],
+    '0 of 5 actions today',
+  ]);
+  expect(text(root, 'label[for="done-action-new"]')).toBe('Something else you did today');
+
+  toggle(0).click();
+  expect(toggle(0).getAttribute('aria-pressed')).toBe('true');
+  expect(done()).toStrictEqual([first]);
+  expect(readJson(storage, DONE_ACTIONS_STORAGE_KEY), 'saved at once').toStrictEqual({ [TODAY]: { love: [first] } });
+  expect(saveToAccount, 'and sent to the account').toHaveBeenCalledOnce();
+  add('  Called my sister ');
+  expect(done()).toStrictEqual([first, 'Called my sister']);
+  expect(count()).toBe('2 of 5 actions today');
+  toggle(0).click();
+  expect([toggle(0).getAttribute('aria-pressed'), done()], 'ticking again takes it off').toStrictEqual([
+    'false',
+    ['Called my sister'],
+  ]);
+  remove('Called my sister');
+  expect(done()).toStrictEqual([]);
+  expect(saveToAccount).toHaveBeenCalledTimes(4);
+
+  toggle(0).click();
+  toggle(1).click();
+  for (const action of ['Cooked dinner', 'Wrote a card', 'Listened']) add(action);
+  expect(done()).toStrictEqual([first, second, 'Cooked dinner', 'Wrote a card', 'Listened']);
+  expect(count()).toBe('5 of 5 actions today. Remove one to add another.');
+  expect($<HTMLInputElement>(root, '#done-action-new').disabled).toBe(true);
+  expect([toggle(0).disabled, toggle(2).disabled], 'a full day can take one off, not another on').toStrictEqual([
+    false,
+    true,
+  ]);
+  expect(third).not.toBe(first);
+  remove('Listened');
+  expect(toggle(2).disabled).toBe(false);
+
+  button('Trust').click();
+  expect(done(), 'each value has its own').toStrictEqual([]);
+  document.body.replaceChildren();
+  const reloaded = mountMyValues(['love'], storage);
+  reloaded.button('Love').click();
+  expect(todayActions(reloaded.root).done(), 'kept after a reload').toHaveLength(4);
+  vi.setSystemTime(new Date(2026, 10, 22, 9));
+  reloaded.button('Love').click();
+  expect(todayActions(reloaded.root).done(), 'a new day starts empty').toStrictEqual([]);
+  expect(doneActions.forDay(TODAY, 'love'), 'yesterday is kept').toHaveLength(4);
 });

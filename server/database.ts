@@ -2,8 +2,9 @@ import { createHash, randomBytes, scrypt } from 'node:crypto';
 import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { NOTES_STORAGE_KEY } from '../src/shared/compass-data.ts';
+import { ENTRY_KEYS, SELECTION_KEYS } from '../src/shared/compass-data.ts';
 import type { AccountSession, CompassChanges, CompassData } from '../src/shared/compass-data.ts';
+import { createFriendStore } from './friends-db.ts';
 
 export const SESSION_SECONDS = 30 * 24 * 60 * 60;
 export function passwordDigest(password: string, salt: Uint8Array): Promise<Buffer> {
@@ -39,30 +40,34 @@ export function openDatabase(filename: string) {
     ) STRICT;
     CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
   `);
+  // Accounts made before names were asked for get an empty one.
+  const columns = db.prepare('SELECT name FROM pragma_table_info(?)').all('accounts') as { name: string }[];
+  if (!columns.some((column) => column.name === 'name')) {
+    db.exec("ALTER TABLE accounts ADD COLUMN name TEXT NOT NULL DEFAULT ''");
+  }
 
   const insertAccount = db.prepare(
-    'INSERT INTO accounts (email, salt, password_hash) VALUES (?, ?, ?) ON CONFLICT(email) DO NOTHING',
+    'INSERT INTO accounts (email, salt, password_hash, name) VALUES (?, ?, ?, ?) ON CONFLICT(email) DO NOTHING',
   );
   const accountByEmail = db.prepare('SELECT id, salt, password_hash FROM accounts WHERE email = ?');
-  const accountById = db.prepare('SELECT email, compass_data FROM accounts WHERE id = ?');
+  const accountById = db.prepare('SELECT email, name, compass_data FROM accounts WHERE id = ?');
+  const updateName = db.prepare('UPDATE accounts SET name = ? WHERE id = ?');
+  const friends = createFriendStore(db);
   const sessionByToken = db.prepare('SELECT account_id FROM sessions WHERE token_hash = ? AND expires_at > ?');
   const insertSession = db.prepare('INSERT INTO sessions VALUES (?, ?, ?)');
   const expireSessions = db.prepare('DELETE FROM sessions WHERE expires_at <= ?');
   const deleteSession = db.prepare('DELETE FROM sessions WHERE token_hash = ?');
-  const saveData = db.prepare(`
-    UPDATE accounts
-    SET compass_data = json_patch(
-      CASE WHEN ? THEN json_remove(compass_data, '$."${NOTES_STORAGE_KEY}"') ELSE compass_data END,
-      ?
-    )
-    WHERE id = ?
-  `);
+  // Two JSON merge patches: the first removes collections being cleared, the second applies the changes.
+  // Entry collections are stored as objects, so a change to one entry leaves the others as they are.
+  const saveData = db.prepare(
+    'UPDATE accounts SET compass_data = json_patch(json_patch(compass_data, ?), ?) WHERE id = ?',
+  );
 
   return {
-    async createAccount(email: string, password: string): Promise<number | undefined> {
+    async createAccount(email: string, password: string, name: string): Promise<number | undefined> {
       const salt = randomBytes(16);
       const digest = await passwordDigest(password, salt);
-      const result = insertAccount.run(email, salt, digest);
+      const result = insertAccount.run(email, salt, digest, name);
       if (result.changes) return Number(result.lastInsertRowid);
     },
     findCredentials(email: string) {
@@ -82,23 +87,34 @@ export function openDatabase(filename: string) {
       return row?.account_id;
     },
     getAccount(accountId: number): AccountSession {
-      const row = accountById.get(accountId) as { email: string; compass_data: string };
-      const { [NOTES_STORAGE_KEY]: notes, ...selection } = JSON.parse(row.compass_data) as Omit<
-        CompassData,
-        typeof NOTES_STORAGE_KEY
-      > & { [NOTES_STORAGE_KEY]?: Record<string, unknown> };
-      const data: CompassData = selection;
-      if (notes) data[NOTES_STORAGE_KEY] = JSON.stringify(notes);
-      return { accountId, email: row.email, data };
+      const row = accountById.get(accountId) as { email: string; name: string; compass_data: string };
+      const stored = JSON.parse(row.compass_data) as Partial<Record<string, unknown>>;
+      const data: CompassData = {};
+      for (const key of SELECTION_KEYS) {
+        const selection = stored[key];
+        if (typeof selection === 'string') data[key] = selection;
+      }
+      // The browser keeps every collection as JSON text, the way it keeps them on a device.
+      for (const key of ENTRY_KEYS) if (stored[key] !== undefined) data[key] = JSON.stringify(stored[key]);
+      return { accountId, email: row.email, name: row.name, friendRequests: friends.incomingCount(accountId), data };
     },
+    setName(accountId: number, name: string): void {
+      updateName.run(name, accountId);
+    },
+    friends,
     endSession(token: string): void {
       deleteSession.run(tokenDigest(token));
     },
     save(accountId: number, changes: CompassChanges): void {
-      const { [NOTES_STORAGE_KEY]: notes, ...selection } = changes;
-      const patch =
-        notes && Object.keys(notes.entries).length ? { ...selection, [NOTES_STORAGE_KEY]: notes.entries } : selection;
-      saveData.run(Number(notes?.clear === true), JSON.stringify(patch), accountId);
+      const cleared: Record<string, null> = {};
+      const patch: Record<string, unknown> = {};
+      for (const key of SELECTION_KEYS) if (changes[key] !== undefined) patch[key] = changes[key];
+      for (const key of ENTRY_KEYS) {
+        const change = changes[key];
+        if (change?.clear) cleared[key] = null;
+        if (change && Object.keys(change.entries).length > 0) patch[key] = change.entries;
+      }
+      saveData.run(JSON.stringify(cleared), JSON.stringify(patch), accountId);
     },
     close: () => db.close(),
   };

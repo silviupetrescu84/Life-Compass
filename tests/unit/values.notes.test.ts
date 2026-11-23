@@ -2,21 +2,17 @@ import { expect, test, vi } from 'vitest';
 import {
   createValueNotes,
   DEFAULT_NOTE,
-  DEFAULT_RATING,
-  MAX_ACTION_LENGTH,
-  MAX_ACTIONS,
+  MAX_PRINCIPLE_LENGTH,
+  MAX_PRINCIPLES,
   MAX_NOTE_LENGTH,
   NOTES_STORAGE_KEY,
   NOTE_FIELDS,
-  RATINGS,
-  toRating,
-  type ValueNote,
+  toNote,
 } from '../../src/features/values/values.notes';
 import { isValueId } from '../../src/features/values/values.data';
 import type { KeyValueStorage } from '../../src/shared/storage';
+import { note } from '../support/fixtures';
 import { blockedStorage, memoryStorage, savedNotes } from '../support/storage';
-
-const note = (changes: Partial<ValueNote>): ValueNote => ({ ...DEFAULT_NOTE, ...changes });
 
 // Storage that also holds data from elsewhere, which notes must never touch.
 function sharedStorage() {
@@ -29,88 +25,130 @@ function expectOnlyNotesRemoved(storage: KeyValueStorage): void {
   expect(storage.getItem('unrelated-key')).toBe('keep');
 }
 
-test('ratings, definitions, and reflections are saved per value and restored after reload', () => {
+test('definitions and reflections are saved per value and restored after reload', () => {
   const storage = memoryStorage();
   const notes = createValueNotes(storage);
   expect(NOTE_FIELDS).toStrictEqual(['definition', 'reflection']);
-  expect(RATINGS).toStrictEqual([1, 2, 3, 4, 5]);
   expect(notes.get('love')).toStrictEqual(DEFAULT_NOTE);
   expect(storage.getItem(NOTES_STORAGE_KEY), 'nothing is written until the user saves').toBe(null);
 
-  const love = note({ definition: 'Choosing care, even when it is hard.', reflection: 'Sunday calls.', rating: 4 });
+  const love = note({ definition: 'Choosing care, even when it is hard.', reflection: 'Sunday calls.' });
   notes.edit('love', love);
-  notes.edit('trust', note({ rating: 2 }));
+  notes.edit('trust', note({ reflection: 'Keeping small promises' }));
   notes.save();
-  expect(savedNotes(storage)).toStrictEqual({ love, trust: note({ rating: 2 }) });
+  expect(savedNotes(storage)).toStrictEqual({ love, trust: note({ reflection: 'Keeping small promises' }) });
 
   const restored = createValueNotes(storage);
   expect(restored.get('love')).toStrictEqual(love);
-  expect(restored.get('trust')).toStrictEqual(note({ rating: 2 }));
+  expect(restored.get('trust')).toStrictEqual(note({ reflection: 'Keeping small promises' }));
   expect(restored.isPersistenceAvailable()).toBe(true);
 });
 
-test('every value starts at a rating of 3, and a note is only stored once it differs from that', () => {
-  const storage = memoryStorage();
+test('a note is only stored once something is written, and ratings from before check-ins are dropped', () => {
+  const storage = memoryStorage({
+    [NOTES_STORAGE_KEY]: JSON.stringify({ love: { rating: 4 }, trust: { definition: 'Reliable', rating: 2 } }),
+  });
   const notes = createValueNotes(storage);
-  expect(DEFAULT_RATING).toBe(3);
-  expect(notes.get('love')).toStrictEqual({ definition: '', reflection: '', rating: 3, actions: [] });
+  expect(notes.get('love'), 'a rating alone is no longer a note').toStrictEqual(DEFAULT_NOTE);
+  expect(notes.get('trust')).toStrictEqual(note({ definition: 'Reliable' }));
+  expect(savedNotes(storage), 'normalized when loaded').toStrictEqual({ trust: note({ definition: 'Reliable' }) });
 
-  notes.edit('love', note({ rating: 3 }));
-  expect(notes.unsavedIds().size, 'choosing the default changes nothing').toBe(0);
-  notes.edit('love', note({ rating: 4 }));
+  notes.edit('love', DEFAULT_NOTE);
+  expect(notes.unsavedIds().size, 'an empty note changes nothing').toBe(0);
+  notes.edit('trust', DEFAULT_NOTE);
   notes.save();
-  expect(savedNotes(storage), 'a rating alone is worth keeping').toStrictEqual({ love: note({ rating: 4 }) });
-  notes.edit('love', note({ rating: 3 }));
-  notes.save();
-  expect(storage.getItem(NOTES_STORAGE_KEY), 'back at the default, nothing is stored').toBe(null);
-
-  for (const rating of RATINGS) expect(toRating(rating)).toBe(rating);
-  for (const invalid of [0, 6, 2.5, '3', null, undefined]) expect(toRating(invalid), String(invalid)).toBe(3);
+  expect(storage.getItem(NOTES_STORAGE_KEY), 'emptied, nothing is stored').toBe(null);
 });
 
-test('small actions are saved with the note, up to 10 per value, and completing one is a change', () => {
+test('principles are saved with the note, up to 10 per value, in order', () => {
   const storage = memoryStorage();
   const notes = createValueNotes(storage);
-  const many = Array.from({ length: 12 }, (_, index) => ({ text: `Step ${index + 1}`, done: false }));
-  notes.edit('love', note({ actions: many }));
-  expect(notes.get('love').actions, 'at most 10 per value').toStrictEqual(many.slice(0, MAX_ACTIONS));
-  notes.edit('love', note({ actions: [{ text: 'x'.repeat(MAX_ACTION_LENGTH + 5), done: true }] }));
-  expect(notes.get('love').actions[0]?.text.length).toBe(MAX_ACTION_LENGTH);
+  const many = Array.from({ length: 12 }, (_, index) => `Principle ${index + 1}`);
+  notes.edit('love', note({ principles: many }));
+  expect(notes.get('love').principles, 'at most 10 per value').toStrictEqual(many.slice(0, MAX_PRINCIPLES));
+  notes.edit('love', note({ principles: ['x'.repeat(MAX_PRINCIPLE_LENGTH + 5)] }));
+  expect(notes.get('love').principles[0]?.length).toBe(MAX_PRINCIPLE_LENGTH);
 
-  const actions = [
-    { text: 'Call my sister', done: false },
-    { text: 'Cook for a friend', done: true },
-  ];
-  notes.edit('love', note({ actions }));
+  const principles = ['Listen before advising', 'Keep small promises'];
+  notes.edit('love', note({ principles }));
   notes.save();
-  expect(savedNotes(storage).love, 'a note with only actions is kept').toStrictEqual(note({ actions }));
-  expect(createValueNotes(storage).get('love').actions).toStrictEqual(actions);
+  expect(savedNotes(storage).love, 'a note with only principles is kept').toStrictEqual(note({ principles }));
+  expect(createValueNotes(storage).get('love').principles).toStrictEqual(principles);
 
-  const completed = [{ ...actions[0]!, done: true }, actions[1]!];
-  notes.edit('love', note({ actions: completed }));
-  expect(notes.unsavedIds(), 'completing an action is a change').toStrictEqual(new Set(['love']));
-  notes.edit('love', note({ actions }));
+  notes.edit('love', note({ principles: [...principles].reverse() }));
+  expect(notes.unsavedIds(), 'reordering is a change').toStrictEqual(new Set(['love']));
+  notes.edit('love', note({ principles }));
   expect(notes.unsavedIds().size, 'undoing it is not').toBe(0);
-  notes.edit('love', note({ actions: [actions[0]!] }));
-  expect(notes.unsavedIds().size, 'deleting one is a change').toBe(1);
-
-  notes.edit('love', note({ actions: [] }));
+  notes.edit('love', note({ principles: [] }));
   notes.save();
-  expect(storage.getItem(NOTES_STORAGE_KEY), 'with every action deleted, nothing is left to store').toBe(null);
+  expect(storage.getItem(NOTES_STORAGE_KEY), 'with every principle deleted, nothing is left to store').toBe(null);
 });
 
-test('malformed saved actions are dropped', () => {
+test('saved principles that are not text, and small actions from before principles, are dropped', () => {
   const storage = memoryStorage({
     [NOTES_STORAGE_KEY]: JSON.stringify({
-      love: { actions: 'not a list' },
-      trust: {
-        actions: [null, 'text', { text: 'Keep promises', done: false }, { text: 4, done: true }, { text: 'No state' }],
-      },
+      love: { principles: 'not a list' },
+      trust: { principles: [null, 4, 'Keep promises', { text: 'object' }] },
+      kindness: { actions: [{ text: 'Cook for a friend', done: true }] },
     }),
   });
   const notes = createValueNotes(storage);
-  expect(notes.get('love').actions).toStrictEqual([]);
-  expect(notes.get('trust').actions).toStrictEqual([{ text: 'Keep promises', done: false }]);
+  expect(notes.get('love').principles).toStrictEqual([]);
+  expect(notes.get('trust').principles).toStrictEqual(['Keep promises']);
+  expect(notes.get('kindness'), 'small actions are not carried over').toStrictEqual(DEFAULT_NOTE);
+  expect(Object.keys(savedNotes(storage))).toStrictEqual(['trust']);
+});
+
+test("answers are kept for the value's own questions that have text, in question order, each capped", () => {
+  const storage = memoryStorage();
+  const notes = createValueNotes(storage);
+  const [first, second] = ['love-reflection-01', 'love-reflection-02'];
+  notes.edit(
+    'love',
+    note({
+      answers: {
+        [second]: 'x'.repeat(MAX_NOTE_LENGTH + 5),
+        [first]: 'Cooking for my family',
+        'trust-reflection-01': 'Another value’s question',
+        'no-such-question': 'Unknown',
+      },
+    }),
+  );
+  const answers = notes.get('love').answers;
+  expect(Object.keys(answers), "only Love's questions, in their order").toStrictEqual([first, second]);
+  expect(answers[second]?.length).toBe(MAX_NOTE_LENGTH);
+
+  notes.edit('love', note({ answers: { [first]: 'Cooking for my family', [second]: '' } }));
+  notes.save();
+  expect(savedNotes(storage).love, 'a note with only answers is kept; empty answers are not').toStrictEqual(
+    note({ answers: { [first]: 'Cooking for my family' } }),
+  );
+  notes.edit('love', note({ answers: { [first]: 'Cooking for my family', [second]: 'More' } }));
+  expect(notes.unsavedIds(), 'a new answer is a change').toStrictEqual(new Set(['love']));
+  notes.edit('love', note({ answers: { [second]: 'Cooking for my family' } }));
+  expect(notes.unsavedIds(), 'the same text for another question is a change').toStrictEqual(new Set(['love']));
+  notes.edit('love', note({ answers: { [first]: 'Cooking for my family' } }));
+  expect(notes.unsavedIds().size, 'undoing it is not').toBe(0);
+  notes.edit('love', note({ answers: { [first]: '' } }));
+  notes.save();
+  expect(storage.getItem(NOTES_STORAGE_KEY), 'with every answer cleared, nothing is left to store').toBe(null);
+});
+
+test('saved answers that are not text, or not a set of answers, are dropped', () => {
+  const storage = memoryStorage({
+    [NOTES_STORAGE_KEY]: JSON.stringify({
+      love: { answers: { 'love-reflection-01': 7, 'love-reflection-02': 'Kept' } },
+      trust: { answers: 'not answers' },
+      kindness: { answers: null },
+    }),
+  });
+  const notes = createValueNotes(storage);
+  expect(notes.get('love').answers).toStrictEqual({ 'love-reflection-02': 'Kept' });
+  expect([notes.get('trust'), notes.get('kindness')]).toStrictEqual([DEFAULT_NOTE, DEFAULT_NOTE]);
+  expect(
+    toNote({ answers: { 'love-reflection-01': 'Kept?' } }, 'no-such-value').answers,
+    'unknown values have no questions',
+  ).toStrictEqual({});
 });
 
 test('edits stay unsaved, across values, until save writes them all at once', () => {
@@ -118,7 +156,7 @@ test('edits stay unsaved, across values, until save writes them all at once', ()
   const notes = createValueNotes(storage);
   const writes = vi.spyOn(storage, 'setItem');
   notes.edit('love', note({ definition: 'Care' }));
-  notes.edit('trust', note({ rating: 5 }));
+  notes.edit('trust', note({ reflection: 'Keep promises' }));
   notes.edit('honesty', note({ reflection: 'Say it kindly' }));
   expect(notes.get('love'), 'edits are visible before saving').toStrictEqual(note({ definition: 'Care' }));
   expect(notes.unsavedIds()).toStrictEqual(new Set(['love', 'trust', 'honesty']));
@@ -133,13 +171,13 @@ test('edits stay unsaved, across values, until save writes them all at once', ()
 
 test('editing back to the saved note leaves nothing to save', () => {
   const notes = createValueNotes(memoryStorage());
-  notes.edit('love', note({ definition: 'Care', rating: 3 }));
+  notes.edit('love', note({ definition: 'Care' }));
   notes.save();
-  notes.edit('love', note({ definition: 'Care, daily', rating: 3 }));
+  notes.edit('love', note({ definition: 'Care, daily' }));
   expect(notes.unsavedIds()).toStrictEqual(new Set(['love']));
-  notes.edit('love', note({ definition: 'Care', rating: 3 }));
+  notes.edit('love', note({ definition: 'Care' }));
   expect(notes.unsavedIds().size).toBe(0);
-  expect(notes.get('love')).toStrictEqual(note({ definition: 'Care', rating: 3 }));
+  expect(notes.get('love')).toStrictEqual(note({ definition: 'Care' }));
 });
 
 test('user text is kept exactly as written, up to the length limit', () => {
@@ -155,8 +193,8 @@ test('user text is kept exactly as written, up to the length limit', () => {
 
 test('saving an empty note removes it, and the last removal clears the storage key', () => {
   const { storage, notes } = sharedStorage();
-  notes.edit('love', note({ definition: 'Care', rating: 1 }));
-  notes.edit('trust', note({ rating: 5 }));
+  notes.edit('love', note({ definition: 'Care' }));
+  notes.edit('trust', note({ reflection: 'Keep promises' }));
   notes.save();
   notes.edit('love', DEFAULT_NOTE);
   notes.save();
@@ -170,7 +208,7 @@ test('unknown value IDs are ignored', () => {
   const storage = memoryStorage();
   const notes = createValueNotes(storage);
   expect(isValueId('outdated-id')).toBe(false);
-  notes.edit('outdated-id', note({ definition: 'Ignored', rating: 2 }));
+  notes.edit('outdated-id', note({ definition: 'Ignored' }));
   expect(notes.get('outdated-id')).toStrictEqual(DEFAULT_NOTE);
   expect(notes.unsavedIds().size).toBe(0);
   notes.save();
@@ -180,9 +218,9 @@ test('unknown value IDs are ignored', () => {
 test('clear removes every saved and unsaved note, and only the notes key', () => {
   const { storage, notes } = sharedStorage();
   const ids = ['courage', 'honesty'];
-  for (const id of ids) notes.edit(id, note({ reflection: `Living ${id}`, rating: 3 }));
+  for (const id of ids) notes.edit(id, note({ reflection: `Living ${id}` }));
   notes.save();
-  notes.edit('love', note({ rating: 5 }));
+  notes.edit('love', note({ definition: 'Unsaved' }));
   notes.clear();
   expectOnlyNotesRemoved(storage);
   expect(notes.unsavedIds().size).toBe(0);
@@ -193,7 +231,7 @@ test('clear removes every saved and unsaved note, and only the notes key', () =>
   }
 });
 
-test('malformed, outdated, or out-of-range saved notes are ignored and normalized', () => {
+test('malformed or outdated saved notes are ignored and normalized', () => {
   for (const raw of ['{broken', 'null', '"text"', '42', '[]', '[{"definition":"x"}]']) {
     const storage = memoryStorage({ [NOTES_STORAGE_KEY]: raw });
     expect(createValueNotes(storage).get('love'), raw).toStrictEqual(DEFAULT_NOTE);
@@ -205,29 +243,21 @@ test('malformed, outdated, or out-of-range saved notes are ignored and normalize
       "love": { "definition": "Care", "reflection": 7, "extra": "dropped" },
       "trust": "not an object",
       "honesty": null,
-      "courage": { "definition": "", "reflection": "", "rating": null },
-      "outdated-id": { "definition": "Gone", "rating": 3 },
+      "courage": { "definition": "", "reflection": "" },
+      "outdated-id": { "definition": "Gone" },
       "__proto__": { "definition": "Not a value" },
-      "kindness": { "reflection": "${'y'.repeat(MAX_NOTE_LENGTH + 1)}", "rating": 5 },
-      "gratitude": { "rating": 0 },
-      "patience": { "rating": 6 },
-      "humility": { "rating": 2.5 },
-      "curiosity": { "rating": "3" },
-      "joy": { "rating": 1 }
+      "kindness": { "reflection": "${'y'.repeat(MAX_NOTE_LENGTH + 1)}" },
+      "joy": { "principles": ["Dance when I can"] }
     }`,
   });
   const notes = createValueNotes(storage);
   expect('definition' in {}, 'saved data cannot pollute object prototypes').toBe(false);
-  expect(notes.get('love'), 'notes saved before ratings existed still load').toStrictEqual(
+  expect(notes.get('love'), 'notes saved before principles existed still load').toStrictEqual(
     note({ definition: 'Care' }),
   );
   expect(notes.get('kindness').reflection.length).toBe(MAX_NOTE_LENGTH);
-  expect(notes.get('kindness').rating).toBe(5);
-  expect(notes.get('joy').rating).toBe(1);
-  for (const id of ['courage', 'gratitude', 'patience', 'humility', 'curiosity']) {
-    expect(notes.get(id).rating, `${id}: missing or invalid ratings start at 3`).toBe(3);
-  }
-  expect(Object.keys(savedNotes(storage)), 'invalid ratings alone do not make a note').toStrictEqual([
+  expect(notes.get('joy').principles).toStrictEqual(['Dance when I can']);
+  expect(Object.keys(savedNotes(storage)), 'empty and invalid notes are dropped').toStrictEqual([
     'love',
     'kindness',
     'joy',
@@ -239,9 +269,9 @@ test('notes keep working in memory when storage is unavailable', () => {
   // `undefined` falls back to browserStorage(), which finds no `window` in Node.
   for (const storage of [blockedStorage(), undefined]) {
     const notes = createValueNotes(storage);
-    notes.edit('love', note({ definition: 'Still here', rating: 4 }));
+    notes.edit('love', note({ definition: 'Still here' }));
     notes.save();
-    expect(notes.get('love')).toStrictEqual(note({ definition: 'Still here', rating: 4 }));
+    expect(notes.get('love')).toStrictEqual(note({ definition: 'Still here' }));
     expect(notes.isPersistenceAvailable()).toBe(false);
     notes.clear();
     expect(notes.get('love')).toStrictEqual(DEFAULT_NOTE);
