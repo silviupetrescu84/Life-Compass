@@ -148,7 +148,7 @@ test('signed in, the header names the person and leads to their profile and frie
   button('.friend .secondary-button').click();
   expect(heading()).toBe('You and Ben');
   expect(text(document, '.friend-compare__shared'), 'compared with the values on this compass').toBe(
-    'You share Trust and Courage.',
+    'Values in common: Trust and Courage.',
   );
   button('.friend-compare-back').click();
   expect(heading(), 'back to the friends as they were').toBe('Friends');

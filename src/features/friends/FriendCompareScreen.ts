@@ -157,8 +157,8 @@ export function createFriendCompareScreen({ friend, ownValues, ownAverage, ownNo
   const summary = screen.querySelector<HTMLElement>('.friend-compare__shared')!;
   summary.textContent =
     shared.length > 0
-      ? `You share ${formatList(shared.map((value) => value.name))}.`
-      : 'You do not share any values yet.';
+      ? `Values in common: ${formatList(shared.map((value) => value.name))}.`
+      : 'No values in common yet.';
   summary.hidden = ownValues.length === 0 || friendValues.length === 0;
 
   /** Chooses a shared value on both compasses, or lets it go if it was chosen. */

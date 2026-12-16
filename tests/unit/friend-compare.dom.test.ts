@@ -84,7 +84,7 @@ test('both compasses show the area chosen, and only the values both hold can be 
     'not shared',
   ).toEqual(['Courage']);
   expect($(side('You'), '.compass-value--label').hasAttribute('aria-pressed')).toBe(false);
-  expect(text(root, '.friend-compare__shared')).toBe('You share Love and Trust.');
+  expect(text(root, '.friend-compare__shared')).toBe('Values in common: Love and Trust.');
 
   tabNamed(root, 'Health').click();
   expect(ratings('You')).toEqual(['Love: 5.0 out of 5', 'Trust: not rated yet', 'Courage: not rated yet']);
@@ -191,7 +191,7 @@ test('without values on either side, a compass is replaced by a note, and nothin
 
 test('values with none in common say so; Back returns to friends', () => {
   const { root, onBack } = mountCompare(ben, ['courage']);
-  expect(text(root, '.friend-compare__shared')).toBe('You do not share any values yet.');
+  expect(text(root, '.friend-compare__shared')).toBe('No values in common yet.');
   expect(root.querySelector('button.compass-value')).toBe(null);
   $(root, '.friend-compare-back').click();
   expect(onBack).toHaveBeenCalledOnce();
